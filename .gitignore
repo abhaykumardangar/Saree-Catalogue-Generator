@@ -5,3 +5,4 @@ dist
 *.local
 catalogue.db
 .DS_Store
+test_assets
