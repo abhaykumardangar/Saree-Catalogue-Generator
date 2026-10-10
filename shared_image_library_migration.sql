@@ -136,3 +136,42 @@ DROP POLICY IF EXISTS "Users can select own sheet mappings" ON public.sheet_mapp
 CREATE POLICY "Users can select own sheet mappings"
     ON public.sheet_mappings FOR SELECT
     USING (auth.uid() = owner_id);
+
+DROP POLICY IF EXISTS "Users can insert own sheet mappings" ON public.sheet_mappings;
+CREATE POLICY "Users can insert own sheet mappings"
+    ON public.sheet_mappings FOR INSERT
+    WITH CHECK (auth.uid() = owner_id);
+
+DROP POLICY IF EXISTS "Users can update own sheet mappings" ON public.sheet_mappings;
+CREATE POLICY "Users can update own sheet mappings"
+    ON public.sheet_mappings FOR UPDATE
+    USING (auth.uid() = owner_id)
+    WITH CHECK (auth.uid() = owner_id);
+
+DROP POLICY IF EXISTS "Users can delete own sheet mappings" ON public.sheet_mappings;
+CREATE POLICY "Users can delete own sheet mappings"
+    ON public.sheet_mappings FOR DELETE
+    USING (auth.uid() = owner_id);
+
+-- catalogues: strictly private
+ALTER TABLE public.catalogues ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users can select own catalogues" ON public.catalogues;
+CREATE POLICY "Users can select own catalogues"
+    ON public.catalogues FOR SELECT
+    USING (auth.uid() = owner_id);
+
+DROP POLICY IF EXISTS "Users can insert own catalogues" ON public.catalogues;
+CREATE POLICY "Users can insert own catalogues"
+    ON public.catalogues FOR INSERT
+    WITH CHECK (auth.uid() = owner_id);
+
+DROP POLICY IF EXISTS "Users can update own catalogues" ON public.catalogues;
+CREATE POLICY "Users can update own catalogues"
+    ON public.catalogues FOR UPDATE
+    USING (auth.uid() = owner_id)
+    WITH CHECK (auth.uid() = owner_id);
+
+DROP POLICY IF EXISTS "Users can delete own catalogues" ON public.catalogues;
+CREATE POLICY "Users can delete own catalogues"
+    ON public.catalogues FOR DELETE
+    USING (auth.uid() = owner_id);

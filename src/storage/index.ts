@@ -190,15 +190,21 @@ export async function listImages(_ownerId?: string): Promise<StoredImage[]> {
   data.forEach((row) => {
     if (row.storage_path) {
       pathsToSign.push(row.storage_path);
-      const thumbPath = row.storage_path.replace('/images/', '/thumbs/');
-      pathsToSign.push(thumbPath);
+      const thumbPath = row.storage_path.includes('/images/')
+        ? row.storage_path.replace('/images/', '/thumbs/')
+        : row.storage_path;
+      if (thumbPath !== row.storage_path) {
+        pathsToSign.push(thumbPath);
+      }
     }
   });
 
   const signedUrls = await ensureSignedUrls(pathsToSign);
 
   return data.map((row) => {
-    const thumbPath = row.storage_path?.replace('/images/', '/thumbs/');
+    const thumbPath = row.storage_path?.includes('/images/')
+      ? row.storage_path.replace('/images/', '/thumbs/')
+      : row.storage_path;
     const mainUrl = row.storage_path ? signedUrls.get(row.storage_path) : undefined;
     const thumbUrl = thumbPath ? signedUrls.get(thumbPath) : undefined;
 
@@ -237,9 +243,9 @@ export async function addImage(
   const userId = authData.user.id;
   const fileId = crypto.randomUUID ? crypto.randomUUID() : `img_${Date.now()}`;
 
-  // User-scoped storage paths that satisfy Supabase storage RLS policy: auth.uid()::text = (storage.foldername(name))[1]
-  const imagePath = `${userId}/images/${fileId}.jpg`;
-  const thumbPath = `${userId}/thumbs/${fileId}.jpg`;
+  // Global shared storage paths accessible to all authenticated users
+  const imagePath = `shared/images/${fileId}.jpg`;
+  const thumbPath = `shared/thumbs/${fileId}.jpg`;
 
   await uploadWithRetry(imagePath, data.blob, 'image/jpeg');
   await uploadWithRetry(thumbPath, data.thumbnailBlob || data.blob, 'image/jpeg');
@@ -265,7 +271,11 @@ export async function addImage(
       userId,
       imagePath,
     });
-    await supabase.storage.from(BUCKET_NAME).remove([imagePath, thumbPath]);
+    try {
+      await supabase.storage.from(BUCKET_NAME).remove([imagePath, thumbPath]);
+    } catch {
+      // Ignore cleanup error on failed insert
+    }
     throw new Error(`Database insert failed: ${dbErr.message} (Code: ${dbErr.code || 'RLS_ERROR'})`);
   }
 
@@ -287,7 +297,7 @@ export async function addImage(
 }
 
 /**
- * Updates metadata or replaces the photo for an image.
+ * Updates metadata or replaces the photo for an image in the shared library.
  */
 export async function updateImage(
   id: string,
@@ -306,19 +316,24 @@ export async function updateImage(
       .eq('id', id)
       .single();
 
-    const userId = authData.user.id;
     const fileId = crypto.randomUUID ? crypto.randomUUID() : `img_${Date.now()}`;
-    const imagePath = `${userId}/images/${fileId}.jpg`;
-    const thumbPath = `${userId}/thumbs/${fileId}.jpg`;
+    const imagePath = `shared/images/${fileId}.jpg`;
+    const thumbPath = `shared/thumbs/${fileId}.jpg`;
 
     await uploadWithRetry(imagePath, updates.blob, 'image/jpeg');
     await uploadWithRetry(thumbPath, updates.thumbnailBlob || updates.blob, 'image/jpeg');
 
     if (existing?.storage_path) {
-      const oldThumb = existing.storage_path.replace('/images/', '/thumbs/');
-      await supabase.storage.from(BUCKET_NAME).remove([existing.storage_path, oldThumb]);
-      signedUrlCache.delete(existing.storage_path);
-      signedUrlCache.delete(oldThumb);
+      try {
+        const oldThumb = existing.storage_path.includes('/images/')
+          ? existing.storage_path.replace('/images/', '/thumbs/')
+          : existing.storage_path;
+        await supabase.storage.from(BUCKET_NAME).remove([existing.storage_path, oldThumb]);
+        signedUrlCache.delete(existing.storage_path);
+        signedUrlCache.delete(oldThumb);
+      } catch (err) {
+        console.warn('Storage cleanup warning during image replace:', err);
+      }
     }
 
     newStoragePath = imagePath;
@@ -339,7 +354,9 @@ export async function updateImage(
 
   if (error) throw new Error(error.message);
 
-  const thumbPath = updated.storage_path?.replace('/images/', '/thumbs/');
+  const thumbPath = updated.storage_path?.includes('/images/')
+    ? updated.storage_path.replace('/images/', '/thumbs/')
+    : updated.storage_path;
   const pathsToSign: string[] = [];
   if (updated.storage_path) pathsToSign.push(updated.storage_path);
   if (thumbPath) pathsToSign.push(thumbPath);
@@ -360,7 +377,7 @@ export async function updateImage(
 }
 
 /**
- * Deletes an image.
+ * Deletes an image from the shared library.
  */
 export async function deleteImage(id: string, _ownerId?: string): Promise<void> {
   const { data: existing } = await supabase
@@ -370,10 +387,16 @@ export async function deleteImage(id: string, _ownerId?: string): Promise<void> 
     .single();
 
   if (existing?.storage_path) {
-    const thumbPath = existing.storage_path.replace('/images/', '/thumbs/');
-    await supabase.storage.from(BUCKET_NAME).remove([existing.storage_path, thumbPath]);
-    signedUrlCache.delete(existing.storage_path);
-    signedUrlCache.delete(thumbPath);
+    try {
+      const thumbPath = existing.storage_path.includes('/images/')
+        ? existing.storage_path.replace('/images/', '/thumbs/')
+        : existing.storage_path;
+      await supabase.storage.from(BUCKET_NAME).remove([existing.storage_path, thumbPath]);
+      signedUrlCache.delete(existing.storage_path);
+      signedUrlCache.delete(thumbPath);
+    } catch (err) {
+      console.warn('Storage removal warning during image delete:', err);
+    }
   }
 
   const { error } = await supabase.from('images').delete().eq('id', id);
@@ -618,29 +641,30 @@ export async function clearAllStockData(_ownerId?: string): Promise<void> {
 }
 
 /**
- * Deletes ALL user data (images, stock rows, catalogues) for active profile.
+ * Deletes user's private stock data and catalogues for the active account.
+ * Preserves the global shared saree image library.
  */
 export async function clearAllLocalData(_ownerId?: string): Promise<void> {
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) return;
   const userId = authData.user.id;
 
-  for (const folder of ['images', 'thumbs', 'catalogues']) {
+  try {
     const { data: files } = await supabase.storage
       .from(BUCKET_NAME)
-      .list(`${userId}/${folder}`);
+      .list(`${userId}/catalogues`);
 
     if (files && files.length > 0) {
-      const pathsToRemove = files.map((f) => `${userId}/${folder}/${f.name}`);
+      const pathsToRemove = files.map((f) => `${userId}/catalogues/${f.name}`);
       await supabase.storage.from(BUCKET_NAME).remove(pathsToRemove);
       pathsToRemove.forEach((p) => signedUrlCache.delete(p));
     }
+  } catch (err) {
+    console.warn('Storage cleanup warning:', err);
   }
 
   await supabase.from('extracted_rows').delete().eq('owner_id', userId);
   await supabase.from('catalogues').delete().eq('owner_id', userId);
   await supabase.from('sheet_mappings').delete().eq('owner_id', userId);
-  await supabase.from('images').delete().eq('owner_id', userId);
-
-  signedUrlCache.clear();
+  // NOTE: Shared images are NOT deleted when a user clears their stock sheet/catalogues.
 }
