@@ -7,7 +7,7 @@ import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { LibraryTab } from './components/LibraryTab';
 import { StockSheetTab } from './components/StockSheetTab';
-import { CataloguesPlaceholder } from './components/TabViews';
+import { CataloguesTab } from './components/CataloguesTab';
 import { Loader2, Database, AlertCircle, RefreshCw, Copy, Check } from 'lucide-react';
 
 export const DEFAULT_AUTH_EMAIL = 'admin@saree.com';
@@ -292,7 +292,7 @@ export function App() {
       <main className="flex-1 flex flex-col">
         {currentTab === 'library' && <LibraryTab />}
         {currentTab === 'stocksheet' && <StockSheetTab />}
-        {currentTab === 'catalogues' && <CataloguesPlaceholder />}
+        {currentTab === 'catalogues' && <CataloguesTab />}
       </main>
 
       <BottomNav currentTab={currentTab} onTabChange={handleTabChange} />

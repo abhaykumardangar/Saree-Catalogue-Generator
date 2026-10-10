@@ -83,6 +83,14 @@ export const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const confirmReplace = window.confirm(
+      `⚠️ Warning: This photo is part of the Global Shared Library.\n\nReplacing it will update the saree image for ALL users across the application.\n\nAre you sure you want to replace it?`
+    );
+    if (!confirmReplace) {
+      if (replaceInputRef.current) replaceInputRef.current.value = '';
+      return;
+    }
+
     setReplacing(true);
     setErrorMsg(null);
 
@@ -106,7 +114,7 @@ export const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
 
   const handleDelete = async () => {
     const confirmDelete = window.confirm(
-      `Are you sure you want to delete this photo (${image.serial} - ${image.colour})?`
+      `⚠️ Warning: This photo is part of the Global Shared Library.\n\nDeleting it will remove it for ALL users who use this serial (${image.serial}) and colour (${image.colour}).\n\nAre you sure you want to permanently delete this shared photo?`
     );
     if (!confirmDelete) return;
 
@@ -127,9 +135,14 @@ export const ImageDetailModal: React.FC<ImageDetailModalProps> = ({
         {/* Modal Top Bar */}
         <div className="px-4 py-3 border-b border-neutral-800 flex items-center justify-between flex-shrink-0">
           <div className="flex flex-col min-w-0">
-            <h3 className="text-base font-bold text-white truncate">
-              {image.serial} • {image.colour}
-            </h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-bold text-white truncate">
+                {image.serial} • {image.colour}
+              </h3>
+              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-medium">
+                Shared
+              </span>
+            </div>
             {image.design_name && (
               <span className="text-[11px] text-neutral-400 truncate">{image.design_name}</span>
             )}

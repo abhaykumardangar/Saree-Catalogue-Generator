@@ -43,6 +43,7 @@ import {
   clearAllStockData,
   ExtractedRowItem
 } from '../storage';
+import { StockMatchingView } from './StockMatchingView';
 import * as XLSX from 'xlsx';
 
 type Step = 'idle' | 'sheet_select' | 'mapping' | 'pdf_mapping' | 'ocr_processing' | 'review';
@@ -559,37 +560,38 @@ export const StockSheetTab: React.FC = () => {
 
       {/* ================= STEP 1: IDLE / ACTIVE STOCK SHEET VIEW ================= */}
       {step === 'idle' && (
-        <div className="flex-1 flex flex-col space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-bold text-white">Stock Sheet</h2>
-              <p className="text-[11px] text-neutral-400">
-                Excel, PDF, or printed sheet photograph
-              </p>
-            </div>
-
-            <button
-              onClick={() => {
-                if (existingRecords.length > 0) {
-                  setShowConfirmReplace(true);
-                } else {
-                  fileInputRef.current?.click();
-                }
-              }}
-              className="py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-indigo-600/30 transition-all"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>{existingRecords.length > 0 ? 'Replace Sheet' : 'Upload Sheet'}</span>
-            </button>
+        loadingInitial ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-12 text-center text-neutral-400 text-xs">
+            <RefreshCw className="w-6 h-6 animate-spin text-indigo-400 mb-2" />
+            <span>Checking active stock sheet...</span>
           </div>
+        ) : existingRecords.length > 0 ? (
+          /* Active stock sheet with Stage 4 image matching */
+          <StockMatchingView
+            stockRows={existingRecords}
+            onReplaceSheet={() => setShowConfirmReplace(true)}
+            onStockUpdated={loadExistingStock}
+          />
+        ) : (
+          /* Empty state */
+          <div className="flex-1 flex flex-col space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold text-white">Stock Sheet</h2>
+                <p className="text-[11px] text-neutral-400">
+                  Excel, PDF, or printed sheet photograph
+                </p>
+              </div>
 
-          {loadingInitial ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-12 text-center text-neutral-400 text-xs">
-              <RefreshCw className="w-6 h-6 animate-spin text-indigo-400 mb-2" />
-              <span>Checking active stock sheet...</span>
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-indigo-600/30 transition-all"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Upload Sheet</span>
+              </button>
             </div>
-          ) : existingRecords.length === 0 ? (
-            /* Empty state with file type indicators */
+
             <div className="flex-1 flex flex-col items-center justify-center p-6 text-center border-2 border-dashed border-neutral-800 rounded-3xl bg-neutral-900/40 my-4 space-y-4">
               <div className="w-14 h-14 rounded-2xl bg-indigo-600/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
                 <FileSpreadsheet className="w-7 h-7" />
@@ -625,74 +627,8 @@ export const StockSheetTab: React.FC = () => {
                 <span>Upload Document or Photo</span>
               </button>
             </div>
-          ) : (
-            /* Active sheet summary and item preview */
-            <div className="space-y-3">
-              <div className="p-3.5 bg-neutral-900/90 rounded-2xl border border-neutral-800 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    <span className="text-xs font-bold text-white">Active Stock Sheet</span>
-                  </div>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
-                    In Database
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <div className="p-2.5 rounded-xl bg-neutral-950/80 border border-neutral-800/80">
-                    <p className="text-[10px] text-neutral-400 font-medium">Unique Saree Items</p>
-                    <p className="text-base font-bold text-white mt-0.5">{existingRecords.length}</p>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-neutral-950/80 border border-neutral-800/80">
-                    <p className="text-[10px] text-neutral-400 font-medium">Total Quantity (Pcs)</p>
-                    <p className="text-base font-bold text-indigo-400 mt-0.5">
-                      {existingRecords.reduce((acc, r) => acc + (parseFloat(r.pcs || '0') || 0), 0)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between px-1">
-                  <span className="text-xs font-semibold text-neutral-300">Saved Stock Items</span>
-                  <span className="text-[10px] text-neutral-500">One active sheet active</span>
-                </div>
-
-                <div className="space-y-1.5 max-h-[460px] overflow-y-auto pr-0.5">
-                  {existingRecords.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-2.5 rounded-xl bg-neutral-900/70 border border-neutral-800/80 flex items-center justify-between text-xs"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="font-mono font-bold text-indigo-300 min-w-[50px]">
-                          {item.serial || '—'}
-                        </span>
-                        <div className="min-w-0">
-                          <span className="font-semibold text-white truncate block">
-                            {item.colour || '—'}
-                          </span>
-                          {item.design && (
-                            <span className="text-[10px] text-neutral-400 truncate block">
-                              {item.design}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 flex-shrink-0">
-                        <span className="px-2 py-0.5 rounded-lg bg-neutral-800 font-mono text-[11px] font-bold text-white">
-                          {item.pcs || 0} pcs
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
+          </div>
+        )
       )}
 
       {/* ================= STEP 2: MULTI-SHEET SELECTOR (EXCEL) ================= */}

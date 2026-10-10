@@ -9,7 +9,11 @@
     "preview": "vite preview",
     "test:vreport": "node scripts/test_vreport_import.mjs",
     "test:stage3a": "node scripts/verify_stage3a_all.mjs",
-    "test:stage3b": "node scripts/verify_stage3b_all.mjs"
+    "test:stage3b": "node scripts/verify_stage3b_all.mjs",
+    "test:shared-library": "node scripts/verify_shared_library.mjs",
+    "test:stage4": "node scripts/verify_stage4_all.mjs",
+    "test:stage5": "node scripts/verify_stage5_all.mjs",
+    "test:audit": "node scripts/verify_workflow_audit.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",

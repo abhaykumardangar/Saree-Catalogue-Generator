@@ -152,20 +152,15 @@ async function ensureSignedUrls(paths: string[]): Promise<Map<string, string>> {
 }
 
 /**
- * Returns all stored saree photos and signed URLs for the active profile/user.
+ * Returns all stored saree photos and signed URLs from the global shared library.
+ * Available to every authenticated user.
  */
 export async function listImages(_ownerId?: string): Promise<StoredImage[]> {
-  const { data: authData } = await supabase.auth.getUser();
-  const currentUserId = authData?.user?.id;
-
-  let query = supabase
+  // GLOBAL SHARED LIBRARY: All authenticated users can view all shared photos
+  const query = supabase
     .from('images')
     .select('id, owner_id, serial, colour, design_name, storage_path, created_at')
     .order('created_at', { ascending: false });
-
-  if (currentUserId) {
-    query = query.eq('owner_id', currentUserId);
-  }
 
   const { data, error } = await query;
 
@@ -207,7 +202,8 @@ export async function listImages(_ownerId?: string): Promise<StoredImage[]> {
 }
 
 /**
- * Adds a new saree photo for the active profile/user.
+ * Adds a new saree photo to the global shared library.
+ * Uploads to shared storage path and makes it available to all authenticated users.
  */
 export async function addImage(
   data: {
@@ -226,8 +222,9 @@ export async function addImage(
   const userId = authData.user.id;
   const fileId = crypto.randomUUID ? crypto.randomUUID() : `img_${Date.now()}`;
 
-  const imagePath = `${userId}/images/${fileId}.jpg`;
-  const thumbPath = `${userId}/thumbs/${fileId}.jpg`;
+  // Shared storage paths accessible to all authenticated users
+  const imagePath = `shared/images/${fileId}.jpg`;
+  const thumbPath = `shared/thumbs/${fileId}.jpg`;
 
   await uploadWithRetry(imagePath, data.blob, 'image/jpeg');
   await uploadWithRetry(thumbPath, data.thumbnailBlob || data.blob, 'image/jpeg');
@@ -276,7 +273,6 @@ export async function updateImage(
 ): Promise<StoredImage> {
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) throw new Error('Not authenticated');
-  const userId = authData.user.id;
 
   let newStoragePath: string | undefined = undefined;
 
@@ -288,8 +284,8 @@ export async function updateImage(
       .single();
 
     const fileId = crypto.randomUUID ? crypto.randomUUID() : `img_${Date.now()}`;
-    const imagePath = `${userId}/images/${fileId}.jpg`;
-    const thumbPath = `${userId}/thumbs/${fileId}.jpg`;
+    const imagePath = `shared/images/${fileId}.jpg`;
+    const thumbPath = `shared/thumbs/${fileId}.jpg`;
 
     await uploadWithRetry(imagePath, updates.blob, 'image/jpeg');
     await uploadWithRetry(thumbPath, updates.thumbnailBlob || updates.blob, 'image/jpeg');
@@ -471,11 +467,17 @@ export async function saveGeneratedCatalogues(
 
 /**
  * Gets all generated catalogues for the active profile/user.
+ * Strictly filtered by active owner_id to keep user catalogues private.
  */
 export async function getGeneratedCatalogues(_ownerId?: string): Promise<GeneratedCatalogue[]> {
+  const { data: authData } = await supabase.auth.getUser();
+  if (!authData?.user) return [];
+  const userId = authData.user.id;
+
   const { data, error } = await supabase
     .from('catalogues')
     .select('id, owner_id, serial, storage_path, created_at')
+    .eq('owner_id', userId)
     .order('created_at', { ascending: false });
 
   if (error) throw new Error(error.message);
@@ -492,6 +494,20 @@ export async function getGeneratedCatalogues(_ownerId?: string): Promise<Generat
     imageUrl: signedUrls.get(c.storage_path),
     created_at: c.created_at,
   }));
+}
+
+/**
+ * Deletes a single generated catalogue by serial for the active user.
+ */
+export async function deleteGeneratedCatalogue(serial: string): Promise<void> {
+  const { data: authData } = await supabase.auth.getUser();
+  if (!authData?.user) return;
+  const userId = authData.user.id;
+  const storagePath = `${userId}/catalogues/${serial}.jpg`;
+
+  await supabase.storage.from(BUCKET_NAME).remove([storagePath]);
+  signedUrlCache.delete(storagePath);
+  await supabase.from('catalogues').delete().eq('owner_id', userId).eq('serial', serial);
 }
 
 /**

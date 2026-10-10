@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { StoredImage, listImages } from '../storage';
 import { PhotoUploadReview } from './PhotoUploadReview';
 import { ImageDetailModal } from './ImageDetailModal';
-import { Plus, Search, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { Plus, Search, Image as ImageIcon, Loader2, CheckCircle2 } from 'lucide-react';
 
 export const LibraryTab: React.FC = () => {
   const [images, setImages] = useState<StoredImage[]>([]);
@@ -14,6 +14,7 @@ export const LibraryTab: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [thumbnailsMap, setThumbnailsMap] = useState<Map<string, string>>(new Map());
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [successNotice, setSuccessNotice] = useState<string | null>(null);
 
   // Load images from storage layer
   const loadImages = async () => {
@@ -117,9 +118,14 @@ export const LibraryTab: React.FC = () => {
       {/* Top Action Bar & Counts */}
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-white tracking-tight">Photo Library</h2>
-          <p className="text-xs text-neutral-400">
-            {images.length} Photo{images.length !== 1 ? 's' : ''} across {totalSerials} Serial{totalSerials !== 1 ? 's' : ''}
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-bold text-white tracking-tight">Photo Library</h2>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-medium">
+              Global Shared
+            </span>
+          </div>
+          <p className="text-xs text-neutral-400 mt-0.5">
+            {images.length} Shared Photo{images.length !== 1 ? 's' : ''} across {totalSerials} Serial{totalSerials !== 1 ? 's' : ''}
           </p>
         </div>
 
@@ -161,6 +167,22 @@ export const LibraryTab: React.FC = () => {
               Clear
             </button>
           )}
+        </div>
+      )}
+
+      {/* Success Confirmation Alert */}
+      {successNotice && (
+        <div className="p-3 bg-emerald-950/60 border border-emerald-500/40 rounded-xl text-emerald-300 text-xs flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+            <span>{successNotice}</span>
+          </div>
+          <button
+            onClick={() => setSuccessNotice(null)}
+            className="text-emerald-400 hover:text-white text-xs px-1"
+          >
+            ✕
+          </button>
         </div>
       )}
 
@@ -287,8 +309,9 @@ export const LibraryTab: React.FC = () => {
         <PhotoUploadReview
           files={pendingFiles}
           existingImages={images}
-          onComplete={() => {
+          onComplete={(savedCount) => {
             setPendingFiles(null);
+            setSuccessNotice(`Successfully saved ${savedCount} photo${savedCount !== 1 ? 's' : ''} to Shared Library!`);
             loadImages();
           }}
           onCancel={() => setPendingFiles(null)}

@@ -21,7 +21,7 @@ interface BatchItem {
 interface PhotoUploadReviewProps {
   files: File[];
   existingImages: StoredImage[];
-  onComplete: () => void;
+  onComplete: (savedCount: number) => void;
   onCancel: () => void;
 }
 
@@ -36,6 +36,7 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
   const [processProgress, setProcessProgress] = useState({ current: 0, total: files.length });
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showConfirmCancel, setShowConfirmCancel] = useState(false);
 
   const thumbUrlsRef = useRef<string[]>([]);
 
@@ -204,7 +205,7 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
         }
       }
 
-      onComplete();
+      onComplete(nonSkippedItems.length);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Upload failed.';
       if (msg.toLowerCase().includes('duplicate') || msg.toLowerCase().includes('unique') || msg.includes('23505')) {
@@ -243,208 +244,256 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-neutral-950 flex flex-col overflow-hidden max-w-[430px] mx-auto">
-      {/* Top Header */}
-      <div className="bg-neutral-900 border-b border-neutral-800 px-4 py-3 flex items-center justify-between flex-shrink-0">
-        <div>
-          <h2 className="text-base font-bold text-white">Review Before Saving</h2>
-          <p className="text-[11px] text-neutral-400">
-            {items.length} photo{items.length !== 1 ? 's' : ''} selected
-          </p>
+    <div className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-md flex flex-col items-center justify-center p-0">
+      <div className="w-full max-w-[430px] h-[100dvh] max-h-screen flex flex-col bg-neutral-950 overflow-hidden shadow-2xl relative border-x border-neutral-800/60">
+        {/* Top Header */}
+        <div className="bg-neutral-900 border-b border-neutral-800 px-4 py-3 flex items-center justify-between flex-shrink-0 z-10">
+          <div>
+            <h2 className="text-base font-bold text-white">Review Before Saving</h2>
+            <p className="text-[11px] text-neutral-400">
+              {items.length} photo{items.length !== 1 ? 's' : ''} selected
+            </p>
+          </div>
+          <button
+            onClick={() => (items.length > 0 ? setShowConfirmCancel(true) : onCancel())}
+            disabled={saving}
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-neutral-400 hover:text-white transition-colors"
+            title="Close review"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
-        <button
-          onClick={onCancel}
-          disabled={saving}
-          className="min-h-[44px] min-w-[44px] flex items-center justify-center text-neutral-400 hover:text-white"
-        >
-          <X className="w-5 h-5" />
-        </button>
-      </div>
 
-      {errorMsg && (
-        <div className="m-3 p-3 rounded-xl bg-red-950/70 border border-red-500/40 text-red-200 text-xs flex gap-2 items-center flex-shrink-0">
-          <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0" />
-          <span>{errorMsg}</span>
-        </div>
-      )}
+        {errorMsg && (
+          <div className="m-3 p-3 rounded-xl bg-red-950/70 border border-red-500/40 text-red-200 text-xs flex gap-2 items-center flex-shrink-0 z-10">
+            <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
 
-      {/* Editable List */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
-        {items.map((item, index) => {
-          const isInvalid = !item.serial.trim() || !item.colour.trim();
-          const isSkipped =
-            (item.isDuplicateOfExisting && item.duplicateAction === 'skip') ||
-            (item.isDuplicateInBatch && item.duplicateAction === 'skip');
+        {/* Independently Scrollable Editable List */}
+        <div className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0">
+          {items.map((item, index) => {
+            const isInvalid = !item.serial.trim() || !item.colour.trim();
+            const isSkipped =
+              (item.isDuplicateOfExisting && item.duplicateAction === 'skip') ||
+              (item.isDuplicateInBatch && item.duplicateAction === 'skip');
 
-          return (
-            <div
-              key={item.id}
-              className={`p-3 rounded-2xl border transition-all ${
-                isSkipped
-                  ? 'bg-neutral-900/40 border-neutral-800 opacity-60'
-                  : isInvalid
-                  ? 'bg-neutral-900 border-amber-500/50'
-                  : 'bg-neutral-900 border-neutral-800'
-              }`}
-            >
-              <div className="flex gap-3">
-                {/* Thumbnail */}
-                <div className="w-18 h-18 rounded-xl bg-neutral-950 overflow-hidden flex-shrink-0 border border-neutral-800 relative">
-                  {item.thumbUrl ? (
-                    <img
-                      src={item.thumbUrl}
-                      alt={item.file.name}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[10px] text-neutral-600">
-                      Photo
-                    </div>
-                  )}
-                  <span className="absolute bottom-1 right-1 bg-black/70 text-[9px] px-1 rounded text-neutral-300">
-                    #{index + 1}
-                  </span>
-                </div>
-
-                {/* Editable Fields */}
-                <div className="flex-1 min-w-0 space-y-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[10px] font-medium uppercase tracking-wider text-neutral-400 mb-0.5">
-                        Serial <span className="text-red-400">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={item.serial}
-                        onChange={(e) => handleFieldChange(item.id, 'serial', e.target.value)}
-                        placeholder="e.g. 5524"
-                        disabled={isSkipped}
-                        className={`w-full h-11 px-3 rounded-xl bg-neutral-950 text-white text-xs border ${
-                          !item.serial.trim()
-                            ? 'border-amber-500 focus:border-amber-400'
-                            : 'border-neutral-700 focus:border-indigo-500'
-                        }`}
+            return (
+              <div
+                key={item.id}
+                className={`p-3 rounded-2xl border transition-all ${
+                  isSkipped
+                    ? 'bg-neutral-900/40 border-neutral-800 opacity-60'
+                    : isInvalid
+                    ? 'bg-neutral-900 border-amber-500/50'
+                    : 'bg-neutral-900 border-neutral-800'
+                }`}
+              >
+                <div className="flex gap-3">
+                  {/* Thumbnail */}
+                  <div className="w-18 h-18 rounded-xl bg-neutral-950 overflow-hidden flex-shrink-0 border border-neutral-800 relative">
+                    {item.thumbUrl ? (
+                      <img
+                        src={item.thumbUrl}
+                        alt={item.file.name}
+                        className="w-full h-full object-cover"
                       />
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] font-medium uppercase tracking-wider text-neutral-400 mb-0.5">
-                        Colour <span className="text-red-400">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={item.colour}
-                        onChange={(e) => handleFieldChange(item.id, 'colour', e.target.value)}
-                        placeholder="e.g. N BLUE"
-                        disabled={isSkipped}
-                        className={`w-full h-11 px-3 rounded-xl bg-neutral-950 text-white text-xs border ${
-                          !item.colour.trim()
-                            ? 'border-amber-500 focus:border-amber-400'
-                            : 'border-neutral-700 focus:border-indigo-500'
-                        }`}
-                      />
-                    </div>
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[10px] text-neutral-600">
+                        Photo
+                      </div>
+                    )}
+                    <span className="absolute bottom-1 right-1 bg-black/70 text-[9px] px-1 rounded text-neutral-300">
+                      #{index + 1}
+                    </span>
                   </div>
 
-                  <div>
-                    <label className="block text-[10px] font-medium uppercase tracking-wider text-neutral-400 mb-0.5">
-                      Design Name (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={item.designName}
-                      onChange={(e) => handleFieldChange(item.id, 'designName', e.target.value)}
-                      placeholder="e.g. SD JAI HO"
-                      disabled={isSkipped}
-                      className="w-full h-10 px-3 rounded-xl bg-neutral-950 text-white text-xs border border-neutral-700 focus:border-indigo-500"
-                    />
-                  </div>
+                  {/* Editable Fields */}
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-medium uppercase tracking-wider text-neutral-400 mb-0.5">
+                          Serial <span className="text-red-400">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={item.serial}
+                          onChange={(e) => handleFieldChange(item.id, 'serial', e.target.value)}
+                          placeholder="e.g. 5524"
+                          disabled={isSkipped}
+                          className={`w-full h-11 px-3 rounded-xl bg-neutral-950 text-white text-xs border ${
+                            !item.serial.trim()
+                              ? 'border-amber-500 focus:border-amber-400'
+                              : 'border-neutral-700 focus:border-indigo-500'
+                          }`}
+                        />
+                      </div>
 
-                  {/* Duplicate warning & toggle */}
-                  {(item.isDuplicateOfExisting || item.isDuplicateInBatch) && (
-                    <div className="p-2 rounded-xl bg-amber-950/40 border border-amber-600/30 text-[11px] text-amber-300 flex items-center justify-between gap-2 mt-2">
-                      <span className="truncate">
-                        {item.isDuplicateOfExisting
-                          ? 'Already in library'
-                          : 'Duplicate in batch'}
-                      </span>
-                      <div className="flex gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleDuplicateActionChange(item.id, 'replace')}
-                          className={`px-2 py-1 rounded text-[10px] font-medium transition-all ${
-                            item.duplicateAction === 'replace'
-                              ? 'bg-amber-500 text-black font-semibold'
-                              : 'bg-neutral-800 text-neutral-400'
+                      <div>
+                        <label className="block text-[10px] font-medium uppercase tracking-wider text-neutral-400 mb-0.5">
+                          Colour <span className="text-red-400">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={item.colour}
+                          onChange={(e) => handleFieldChange(item.id, 'colour', e.target.value)}
+                          placeholder="e.g. N BLUE"
+                          disabled={isSkipped}
+                          className={`w-full h-11 px-3 rounded-xl bg-neutral-950 text-white text-xs border ${
+                            !item.colour.trim()
+                              ? 'border-amber-500 focus:border-amber-400'
+                              : 'border-neutral-700 focus:border-indigo-500'
                           }`}
-                        >
-                          Replace
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDuplicateActionChange(item.id, 'skip')}
-                          className={`px-2 py-1 rounded text-[10px] font-medium transition-all ${
-                            item.duplicateAction === 'skip'
-                              ? 'bg-neutral-600 text-white font-semibold'
-                              : 'bg-neutral-800 text-neutral-400'
-                          }`}
-                        >
-                          Skip
-                        </button>
+                        />
                       </div>
                     </div>
-                  )}
 
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[10px] text-neutral-500 truncate max-w-[170px]" title={item.file.name}>
-                      {item.file.name}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveItem(item.id)}
-                      className="min-h-[36px] min-w-[36px] flex items-center justify-center text-red-400 hover:text-red-300"
-                      title="Remove from batch"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div>
+                      <label className="block text-[10px] font-medium uppercase tracking-wider text-neutral-400 mb-0.5">
+                        Design Name (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={item.designName}
+                        onChange={(e) => handleFieldChange(item.id, 'designName', e.target.value)}
+                        placeholder="e.g. SD JAI HO"
+                        disabled={isSkipped}
+                        className="w-full h-10 px-3 rounded-xl bg-neutral-950 text-white text-xs border border-neutral-700 focus:border-indigo-500"
+                      />
+                    </div>
+
+                    {/* Duplicate warning & toggle */}
+                    {(item.isDuplicateOfExisting || item.isDuplicateInBatch) && (
+                      <div className="p-2.5 rounded-xl bg-amber-950/40 border border-amber-600/30 text-[11px] text-amber-300 flex flex-col gap-1.5 mt-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-amber-200">
+                            {item.isDuplicateOfExisting
+                              ? 'Already exists in Shared Library'
+                              : 'Duplicate photo in this batch'}
+                          </span>
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleDuplicateActionChange(item.id, 'replace')}
+                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${
+                                item.duplicateAction === 'replace'
+                                  ? 'bg-amber-500 text-black shadow'
+                                  : 'bg-neutral-800 text-neutral-400 hover:text-white'
+                              }`}
+                            >
+                              Replace
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDuplicateActionChange(item.id, 'skip')}
+                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${
+                                item.duplicateAction === 'skip'
+                                  ? 'bg-neutral-700 text-white shadow'
+                                  : 'bg-neutral-800 text-neutral-400 hover:text-white'
+                              }`}
+                            >
+                              Skip
+                            </button>
+                          </div>
+                        </div>
+                        <p className="text-[10px] text-neutral-400">
+                          {item.duplicateAction === 'replace'
+                            ? 'Replace will update the shared photo for all users.'
+                            : 'Skip will keep the existing shared photo and cancel this upload.'}
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-[10px] text-neutral-500 truncate max-w-[170px]" title={item.file.name}>
+                        {item.file.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveItem(item.id)}
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center text-red-400 hover:text-red-300"
+                        title="Remove from batch"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
+            );
+          })}
+        </div>
+
+        {/* Permanently Visible Sticky Bottom Action Area */}
+        <div className="bg-neutral-900 border-t border-neutral-800 p-3 flex gap-2 flex-shrink-0 z-20 shadow-2xl">
+          <button
+            type="button"
+            onClick={() => (items.length > 0 ? setShowConfirmCancel(true) : onCancel())}
+            disabled={saving}
+            className="flex-1 min-h-[48px] rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-medium text-sm transition-all"
+          >
+            Cancel
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSaveAll}
+            disabled={saving || hasInvalidRows || hasDuplicateBatchConflict || nonSkippedItems.length === 0}
+            className="flex-[2] min-h-[48px] rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {saving ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Saving Images...</span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Save {nonSkippedItems.length === 1 ? '1 Image' : `${nonSkippedItems.length} Images`}</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Discard Confirmation Modal */}
+      {showConfirmCancel && (
+        <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-neutral-900 border border-neutral-800 rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
+            <div className="w-12 h-12 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center">
+              <AlertTriangle className="w-6 h-6" />
             </div>
-          );
-        })}
-      </div>
 
-      {/* Bottom Sticky Action Bar */}
-      <div className="bg-neutral-900 border-t border-neutral-800 p-3 flex gap-2 flex-shrink-0">
-        <button
-          type="button"
-          onClick={onCancel}
-          disabled={saving}
-          className="flex-1 min-h-[48px] rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-medium text-sm transition-all"
-        >
-          Cancel
-        </button>
+            <div>
+              <h3 className="text-base font-bold text-white">Discard Selected Photos?</h3>
+              <p className="text-xs text-neutral-300 mt-1 leading-relaxed">
+                You have {items.length} photo{items.length !== 1 ? 's' : ''} in review. Closing will discard any metadata you entered.
+              </p>
+            </div>
 
-        <button
-          type="button"
-          onClick={handleSaveAll}
-          disabled={saving || hasInvalidRows || hasDuplicateBatchConflict || nonSkippedItems.length === 0}
-          className="flex-[2] min-h-[48px] rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white font-medium text-sm transition-all flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          {saving ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Saving...</span>
-            </>
-          ) : (
-            <>
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Save ({nonSkippedItems.length})</span>
-            </>
-          )}
-        </button>
-      </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowConfirmCancel(false)}
+                className="py-2.5 px-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs font-semibold transition-all"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowConfirmCancel(false);
+                  onCancel();
+                }}
+                className="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-all shadow-md shadow-rose-600/30"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

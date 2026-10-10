@@ -65,9 +65,9 @@ function getDevDB(): Promise<IDBPDatabase<DevSareeDB>> {
 }
 
 
-export async function devListImages(ownerId: string): Promise<StoredImage[]> {
+export async function devListImages(_ownerId?: string): Promise<StoredImage[]> {
   const db = await getDevDB();
-  const all = await db.getAllFromIndex('images', 'by-owner', ownerId);
+  const all = await db.getAll('images');
   return all.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
