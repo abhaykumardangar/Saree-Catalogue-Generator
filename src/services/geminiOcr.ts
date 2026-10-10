@@ -59,12 +59,18 @@ export async function extractStockFromImage(
     // Edge function not yet deployed or failed, fallback to client API key
   }
 
-  // 3. Fallback to client Gemini API key if Edge Function not used
+  // 3. Fallback to client Gemini API key ONLY in local development
   if (!usedEdgeFunction) {
+    if (import.meta.env.PROD) {
+      throw new Error(
+        'In production, OCR processing must use the secure Supabase Edge Function ("extract-stock-sheet") with server-side secrets. Direct client-side Gemini API execution is restricted for security.'
+      );
+    }
+
     const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
     if (!apiKey) {
       throw new Error(
-        'Gemini API key is not configured. Please add VITE_GEMINI_API_KEY to your .env file or deploy the "extract-stock-sheet" Supabase Edge Function for secure production processing.'
+        'Gemini API key is not configured for local development. Please add VITE_GEMINI_API_KEY to your .env file or deploy the "extract-stock-sheet" Supabase Edge Function for secure production processing.'
       );
     }
 

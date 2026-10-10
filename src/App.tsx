@@ -95,20 +95,25 @@ export function App() {
         return;
       }
 
-      // 2. Silent background auto-login with pre-configured project credentials
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: DEFAULT_AUTH_EMAIL,
-        password: DEFAULT_AUTH_PASSWORD,
-      });
+      // 2. Silent background auto-login strictly restricted to local development
+      if (import.meta.env.DEV && import.meta.env.VITE_DEV_AUTH_BYPASS !== 'false') {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: DEFAULT_AUTH_EMAIL,
+          password: DEFAULT_AUTH_PASSWORD,
+        });
 
-      if (error) {
-        if (error.message.toLowerCase().includes('email not confirmed')) {
-          setAuthError('EmailNotConfirmed');
-        } else {
-          setAuthError(error.message);
+        if (error) {
+          if (error.message.toLowerCase().includes('email not confirmed')) {
+            setAuthError('EmailNotConfirmed');
+          } else {
+            setAuthError(error.message);
+          }
+        } else if (data.session) {
+          setSession(data.session);
         }
-      } else if (data.session) {
-        setSession(data.session);
+      } else {
+        // Production requires explicit authentication via Supabase Auth
+        setShowManualLogin(true);
       }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Connection failed');
@@ -224,17 +229,19 @@ export function App() {
           <span>I Ran the Query - Connect Now</span>
         </button>
 
-        <button
-          onClick={() => {
-            setSession({
-              user: { id: 'preview-user-1', email: 'admin@saree.com' },
-            } as any);
-            setAuthError(null);
-          }}
-          className="w-full py-2.5 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-neutral-300 text-xs font-semibold border border-neutral-800 transition-all mb-3 active:scale-[0.98]"
-        >
-          Continue to App (Preview Mode)
-        </button>
+        {import.meta.env.DEV && (
+          <button
+            onClick={() => {
+              setSession({
+                user: { id: 'preview-user-1', email: 'admin@saree.com' },
+              } as any);
+              setAuthError(null);
+            }}
+            className="w-full py-2.5 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-neutral-300 text-xs font-semibold border border-neutral-800 transition-all mb-3 active:scale-[0.98]"
+          >
+            Continue to App (Dev Preview Mode)
+          </button>
+        )}
 
         <button
           onClick={() => setShowManualLogin(true)}

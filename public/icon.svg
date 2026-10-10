@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e1b4b" />
+      <stop offset="50%" stop-color="#312e81" />
+      <stop offset="100%" stop-color="#0f172a" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#d97706" />
+      <stop offset="40%" stop-color="#f59e0b" />
+      <stop offset="80%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#fef08a" />
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5" />
+      <stop offset="100%" stop-color="#818cf8" />
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="12" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+  </defs>
+
+  <!-- Background Shield with rounded corners -->
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <rect width="504" height="504" x="4" y="4" rx="108" fill="none" stroke="url(#goldGrad)" stroke-width="6" opacity="0.4" />
+
+  <!-- Saree Drapery Wave 1 (Base Accent) -->
+  <path d="M 120 380 C 180 430, 320 440, 392 360 C 440 300, 420 220, 360 180 C 300 140, 200 160, 160 220 C 130 270, 150 330, 200 360" 
+        fill="none" stroke="url(#accentGrad)" stroke-width="26" stroke-linecap="round" opacity="0.6" />
+
+  <!-- Saree Drapery Wave 2 (Golden Pallu Drape) -->
+  <path d="M 110 330 C 160 390, 290 410, 370 340 C 430 280, 410 200, 340 160 C 270 120, 180 150, 140 220 C 110 280, 160 340, 220 350 C 280 360, 340 320, 370 260" 
+        fill="none" stroke="url(#goldGrad)" stroke-width="24" stroke-linecap="round" filter="url(#glow)" />
+
+  <!-- Inner Silk Pleat Line -->
+  <path d="M 170 340 C 220 370, 310 370, 350 320 C 380 280, 360 230, 320 200 C 270 170, 210 190, 190 240 C 170 280, 210 320, 250 320" 
+        fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" opacity="0.85" />
+
+  <!-- Decorative Sparkles / Zari Motifs -->
+  <circle cx="390" cy="150" r="10" fill="url(#goldGrad)" />
+  <circle cx="130" cy="180" r="7" fill="url(#goldGrad)" opacity="0.8" />
+  <circle cx="370" cy="390" r="8" fill="url(#goldGrad)" opacity="0.9" />
+
+  <!-- Saree Catalogue Monogram / Tag Label at top -->
+  <rect x="180" y="70" width="152" height="36" rx="18" fill="rgba(255, 255, 255, 0.1)" stroke="url(#goldGrad)" stroke-width="2" />
+  <text x="256" y="94" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="bold" fill="#fef08a" text-anchor="middle" letter-spacing="3">SAREE</text>
+</svg>

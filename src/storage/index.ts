@@ -73,7 +73,22 @@ async function uploadWithRetry(
 
     if (!error) return;
 
-    lastError = new Error(error.message);
+    const statusCode = (error as unknown as { statusCode?: string; status?: number }).statusCode ||
+                       (error as unknown as { status?: number }).status || '403';
+    const code = (error as unknown as { code?: string }).code || 'StorageError';
+    
+    console.error(`[Storage Upload Attempt ${attempt} Failed]:`, {
+      path,
+      bucket: BUCKET_NAME,
+      message: error.message,
+      statusCode,
+      code,
+    });
+
+    lastError = new Error(
+      `Storage upload failed for "${path}": ${error.message} (Status: ${statusCode}, Code: ${code})`
+    );
+
     if (attempt < 2) {
       await new Promise((r) => setTimeout(r, 600));
     }
@@ -222,9 +237,9 @@ export async function addImage(
   const userId = authData.user.id;
   const fileId = crypto.randomUUID ? crypto.randomUUID() : `img_${Date.now()}`;
 
-  // Shared storage paths accessible to all authenticated users
-  const imagePath = `shared/images/${fileId}.jpg`;
-  const thumbPath = `shared/thumbs/${fileId}.jpg`;
+  // User-scoped storage paths that satisfy Supabase storage RLS policy: auth.uid()::text = (storage.foldername(name))[1]
+  const imagePath = `${userId}/images/${fileId}.jpg`;
+  const thumbPath = `${userId}/thumbs/${fileId}.jpg`;
 
   await uploadWithRetry(imagePath, data.blob, 'image/jpeg');
   await uploadWithRetry(thumbPath, data.thumbnailBlob || data.blob, 'image/jpeg');
@@ -242,8 +257,16 @@ export async function addImage(
     .single();
 
   if (dbErr) {
+    console.error('[Database Insert Failed for images]:', {
+      message: dbErr.message,
+      code: dbErr.code,
+      details: dbErr.details,
+      hint: dbErr.hint,
+      userId,
+      imagePath,
+    });
     await supabase.storage.from(BUCKET_NAME).remove([imagePath, thumbPath]);
-    throw new Error(dbErr.message);
+    throw new Error(`Database insert failed: ${dbErr.message} (Code: ${dbErr.code || 'RLS_ERROR'})`);
   }
 
   const signedUrls = await ensureSignedUrls([imagePath, thumbPath]);
@@ -283,9 +306,10 @@ export async function updateImage(
       .eq('id', id)
       .single();
 
+    const userId = authData.user.id;
     const fileId = crypto.randomUUID ? crypto.randomUUID() : `img_${Date.now()}`;
-    const imagePath = `shared/images/${fileId}.jpg`;
-    const thumbPath = `shared/thumbs/${fileId}.jpg`;
+    const imagePath = `${userId}/images/${fileId}.jpg`;
+    const thumbPath = `${userId}/thumbs/${fileId}.jpg`;
 
     await uploadWithRetry(imagePath, updates.blob, 'image/jpeg');
     await uploadWithRetry(thumbPath, updates.thumbnailBlob || updates.blob, 'image/jpeg');

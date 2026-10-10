@@ -13,7 +13,8 @@
     "test:shared-library": "node scripts/verify_shared_library.mjs",
     "test:stage4": "node scripts/verify_stage4_all.mjs",
     "test:stage5": "node scripts/verify_stage5_all.mjs",
-    "test:audit": "node scripts/verify_workflow_audit.mjs"
+    "test:audit": "node scripts/verify_workflow_audit.mjs",
+    "test:stage6": "node scripts/verify_stage6_all.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",

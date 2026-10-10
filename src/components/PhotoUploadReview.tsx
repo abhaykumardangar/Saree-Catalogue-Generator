@@ -207,15 +207,22 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
 
       onComplete(nonSkippedItems.length);
     } catch (err: unknown) {
+      console.error('[Photo Save Operation Failed]:', err);
       const msg = err instanceof Error ? err.message : 'Upload failed.';
-      if (msg.toLowerCase().includes('duplicate') || msg.toLowerCase().includes('unique') || msg.includes('23505')) {
-        setErrorMsg('A photo with this serial and colour already exists. Choose Replace or Skip.');
-      } else if (msg.toLowerCase().includes('network') || msg.toLowerCase().includes('failed to fetch')) {
-        setErrorMsg('Network connection error. Please check your internet and retry.');
-      } else if (msg.toLowerCase().includes('jwt') || msg.toLowerCase().includes('expired') || msg.toLowerCase().includes('logged in')) {
-        setErrorMsg('Session expired. Please sign in again.');
+      const lower = msg.toLowerCase();
+
+      if (lower.includes('duplicate') || lower.includes('unique') || msg.includes('23505')) {
+        setErrorMsg('A photo with this serial and colour already exists in the library. Choose Replace or Skip.');
+      } else if (lower.includes('network') || lower.includes('failed to fetch')) {
+        setErrorMsg('Network connection error. Please check your internet connection and retry.');
+      } else if (lower.includes('jwt') || lower.includes('expired') || lower.includes('logged in') || lower.includes('auth session missing')) {
+        setErrorMsg('Your login session has expired. Please sign in again to continue saving.');
+      } else if (lower.includes('row-level security') || lower.includes('violates') || lower.includes('42501') || lower.includes('accessdenied')) {
+        setErrorMsg('Database/Storage permission error: Unable to save due to access policies. Ensure you are signed in with an active account.');
+      } else if (lower.includes('storage upload failed')) {
+        setErrorMsg(`Storage upload failed: ${msg}. Please retry in a moment.`);
       } else {
-        setErrorMsg(msg);
+        setErrorMsg(`Save failed: ${msg}`);
       }
       setSaving(false);
     }
