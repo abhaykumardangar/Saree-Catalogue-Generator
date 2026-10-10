@@ -140,6 +140,7 @@ export function App() {
       if (newSession) {
         setAuthError(null);
         setLoading(false);
+        setShowManualLogin(false);
       }
     });
 
@@ -170,20 +171,28 @@ export function App() {
     );
   }
 
-  // If manual login requested or auth failed and user wants to enter credentials
-  if (showManualLogin) {
+  // If user is not authenticated and manual login screen is requested
+  if (!session && showManualLogin) {
     return (
       <div className="flex-1 flex flex-col min-h-screen bg-neutral-950 text-white">
-        <div className="p-4 border-b border-neutral-800 flex justify-between items-center">
-          <span className="text-xs font-semibold text-neutral-400">Manual Authentication</span>
-          <button
-            onClick={() => setShowManualLogin(false)}
-            className="text-xs text-indigo-400 hover:underline"
-          >
-            Back to Auto-Connect
-          </button>
-        </div>
-        <Login onLoginSuccess={() => setShowManualLogin(false)} />
+        {import.meta.env.DEV && import.meta.env.VITE_DEV_AUTH_BYPASS === 'true' && (
+          <div className="p-4 border-b border-neutral-800 flex justify-between items-center">
+            <span className="text-xs font-semibold text-neutral-400">Authentication</span>
+            <button
+              onClick={() => setShowManualLogin(false)}
+              className="text-xs text-indigo-400 hover:underline"
+            >
+              Back to Auto-Connect
+            </button>
+          </div>
+        )}
+        <Login
+          onLoginSuccess={() => {
+            setShowManualLogin(false);
+            setLoading(true);
+            attemptConnect();
+          }}
+        />
       </div>
     );
   }

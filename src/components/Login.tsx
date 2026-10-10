@@ -6,7 +6,7 @@ interface LoginProps {
   onLoginSuccess?: () => void;
 }
 
-export const Login: React.FC<LoginProps> = () => {
+export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -27,7 +27,7 @@ export const Login: React.FC<LoginProps> = () => {
     setSuccessMsg(null);
 
     if (mode === 'signin') {
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
       });
@@ -37,6 +37,10 @@ export const Login: React.FC<LoginProps> = () => {
           setErrorMsg('Email not confirmed yet. Click "Confirm user" in your Supabase Auth dashboard, or check your inbox.');
         } else {
           setErrorMsg(error.message);
+        }
+      } else if (data?.session) {
+        if (onLoginSuccess) {
+          onLoginSuccess();
         }
       }
     } else {
@@ -48,9 +52,12 @@ export const Login: React.FC<LoginProps> = () => {
 
       if (error) {
         setErrorMsg(error.message);
-      } else if (data.session) {
+      } else if (data?.session) {
         // Logged in immediately
         setSuccessMsg('Account created successfully! Logging you in...');
+        if (onLoginSuccess) {
+          setTimeout(() => onLoginSuccess(), 600);
+        }
       } else {
         // Confirmation required by project settings
         setSuccessMsg('Account created! If your Supabase project requires confirmation, click "Confirm user" in your Supabase Auth dashboard or check your inbox.');
