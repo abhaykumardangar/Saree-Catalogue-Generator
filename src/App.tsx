@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from './lib/supabase';
+import { isDevAuthBypassEnabled, getActiveDevProfile } from './lib/devAuth';
 import { Session } from '@supabase/supabase-js';
 import { TabType } from './types/database';
 import { Login } from './components/Login';
@@ -10,19 +11,26 @@ import { StockSheetPlaceholder, CataloguesPlaceholder } from './components/TabVi
 import { Loader2 } from 'lucide-react';
 
 export function App() {
+  const isDevBypass = isDevAuthBypassEnabled();
+
   const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!isDevBypass);
   const [currentTab, setCurrentTab] = useState<TabType>('library');
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
-    // 1. Fetch initial session
+    // If dev bypass is active, do not call Supabase auth APIs repeatedly
+    if (isDevBypass) {
+      setLoading(false);
+      return;
+    }
+
+    // Normal production / authenticated flow
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       setLoading(false);
     });
 
-    // 2. Subscribe to auth state updates (login, logout, token refresh)
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -33,9 +41,10 @@ export function App() {
     return () => {
       subscription.unsubscribe();
     };
-  }, []);
+  }, [isDevBypass]);
 
-  const handleDataCleared = () => {
+  const handleProfileOrDataChanged = () => {
+    // Incrementing refreshKey forces re-mounting of active tab with fresh user data
     setRefreshKey((k) => k + 1);
   };
 
@@ -48,14 +57,20 @@ export function App() {
     );
   }
 
-  // If unauthenticated, show clean email + password login
-  if (!session) {
+  // In normal mode, require authentication
+  if (!isDevBypass && !session) {
     return <Login />;
   }
 
+  const activeEmail = isDevBypass ? getActiveDevProfile().email : session?.user?.email;
+
   return (
     <div key={refreshKey} className="flex-1 flex flex-col min-h-screen pb-20">
-      <Header userEmail={session.user?.email} onDataCleared={handleDataCleared} />
+      <Header
+        userEmail={activeEmail}
+        onDataCleared={handleProfileOrDataChanged}
+        onProfileChanged={handleProfileOrDataChanged}
+      />
 
       <main className="flex-1 flex flex-col">
         {currentTab === 'library' && <LibraryTab />}

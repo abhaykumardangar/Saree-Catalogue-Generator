@@ -1,4 +1,18 @@
 import { supabase } from '../lib/supabase';
+import { isDevAuthBypassEnabled, getActiveDevProfile } from '../lib/devAuth';
+import {
+  devListImages,
+  devAddImage,
+  devUpdateImage,
+  devDeleteImage,
+  devSaveExtractedRows,
+  devGetExtractedRows,
+  devSaveGeneratedCatalogues,
+  devGetGeneratedCatalogues,
+  devClearAllStockData,
+  devClearAllData,
+  seedDevProfileIfEmpty,
+} from './devDb';
 
 export interface StoredImage {
   id: string;
@@ -75,7 +89,6 @@ async function uploadWithRetry(
 
     lastError = new Error(error.message);
     if (attempt < 2) {
-      // Small delay before retry
       await new Promise((r) => setTimeout(r, 600));
     }
   }
@@ -102,21 +115,50 @@ async function ensureSignedUrls(paths: string[]): Promise<Map<string, string>> {
   }
 
   if (toFetch.length > 0) {
-    // createSignedUrls accepts up to batch limit
-    const { data, error } = await supabase.storage
-      .from(BUCKET_NAME)
-      .createSignedUrls(toFetch, SIGNED_URL_EXPIRY_SECONDS);
+    try {
+      const { data, error } = await supabase.storage
+        .from(BUCKET_NAME)
+        .createSignedUrls(toFetch, SIGNED_URL_EXPIRY_SECONDS);
 
-    if (!error && data) {
-      data.forEach((item) => {
-        if (item.signedUrl && item.path) {
-          signedUrlCache.set(item.path, {
-            url: item.signedUrl,
-            expiresAt: now + (SIGNED_URL_EXPIRY_SECONDS - 60) * 1000,
-          });
-          result.set(item.path, item.signedUrl);
+      if (error) {
+        console.warn('createSignedUrls batch error:', error.message);
+      }
+
+      if (data) {
+        data.forEach((item) => {
+          const url = item.signedUrl || (item as unknown as { signedURL?: string }).signedURL;
+          if (url && item.path) {
+            signedUrlCache.set(item.path, {
+              url,
+              expiresAt: now + (SIGNED_URL_EXPIRY_SECONDS - 60) * 1000,
+            });
+            result.set(item.path, url);
+          }
+        });
+      }
+    } catch (err) {
+      console.warn('Batch sign error, attempting single fallback:', err);
+    }
+
+    // Fallback for any paths that didn't get signed in the batch
+    for (const path of toFetch) {
+      if (!result.has(path)) {
+        try {
+          const { data: single } = await supabase.storage
+            .from(BUCKET_NAME)
+            .createSignedUrl(path, SIGNED_URL_EXPIRY_SECONDS);
+          const singleUrl = single?.signedUrl || (single as unknown as { signedURL?: string })?.signedURL;
+          if (singleUrl) {
+            signedUrlCache.set(path, {
+              url: singleUrl,
+              expiresAt: now + (SIGNED_URL_EXPIRY_SECONDS - 60) * 1000,
+            });
+            result.set(path, singleUrl);
+          }
+        } catch {
+          // ignore individual fallback error
         }
-      });
+      }
     }
   }
 
@@ -124,21 +166,36 @@ async function ensureSignedUrls(paths: string[]): Promise<Map<string, string>> {
 }
 
 /**
- * Returns all stored saree photos and signed URLs for the authenticated user.
+ * Returns all stored saree photos and signed URLs for the active profile/user.
  */
 export async function listImages(_ownerId?: string): Promise<StoredImage[]> {
-  const { data, error } = await supabase
+  if (isDevAuthBypassEnabled()) {
+    const devUser = getActiveDevProfile();
+    await seedDevProfileIfEmpty(devUser.id);
+    return devListImages(devUser.id);
+  }
+
+  const { data: authData } = await supabase.auth.getUser();
+  const currentUserId = authData?.user?.id;
+
+  let query = supabase
     .from('images')
     .select('id, owner_id, serial, colour, design_name, storage_path, created_at')
     .order('created_at', { ascending: false });
 
+  if (currentUserId) {
+    query = query.eq('owner_id', currentUserId);
+  }
+
+  const { data, error } = await query;
+
   if (error) {
+    console.error('Error fetching images:', error);
     throw new Error(error.message);
   }
 
   if (!data || data.length === 0) return [];
 
-  // Collect full and thumb paths for signed URL batch generation
   const pathsToSign: string[] = [];
   data.forEach((row) => {
     if (row.storage_path) {
@@ -152,6 +209,9 @@ export async function listImages(_ownerId?: string): Promise<StoredImage[]> {
 
   return data.map((row) => {
     const thumbPath = row.storage_path?.replace('/images/', '/thumbs/');
+    const mainUrl = row.storage_path ? signedUrls.get(row.storage_path) : undefined;
+    const thumbUrl = thumbPath ? signedUrls.get(thumbPath) : undefined;
+
     return {
       id: row.id,
       ownerId: row.owner_id,
@@ -159,16 +219,15 @@ export async function listImages(_ownerId?: string): Promise<StoredImage[]> {
       colour: row.colour,
       design_name: row.design_name,
       storage_path: row.storage_path,
-      imageUrl: row.storage_path ? signedUrls.get(row.storage_path) : undefined,
-      thumbnailUrl: thumbPath ? signedUrls.get(thumbPath) : undefined,
+      imageUrl: mainUrl || thumbUrl,
+      thumbnailUrl: thumbUrl || mainUrl,
       created_at: row.created_at,
     };
   });
 }
 
 /**
- * Adds a new saree photo: uploads full photo and thumb to private bucket 'saree',
- * and inserts row into 'images' table.
+ * Adds a new saree photo for the active profile/user.
  */
 export async function addImage(
   data: {
@@ -180,6 +239,11 @@ export async function addImage(
   },
   _ownerId?: string
 ): Promise<StoredImage> {
+  if (isDevAuthBypassEnabled()) {
+    const devUser = getActiveDevProfile();
+    return devAddImage(data, devUser.id);
+  }
+
   const { data: authData, error: authErr } = await supabase.auth.getUser();
   if (authErr || !authData.user) {
     throw new Error('You must be logged in to upload images.');
@@ -190,14 +254,13 @@ export async function addImage(
   const imagePath = `${userId}/images/${fileId}.jpg`;
   const thumbPath = `${userId}/thumbs/${fileId}.jpg`;
 
-  // 1. Upload photo files sequentially with retry
   await uploadWithRetry(imagePath, data.blob, 'image/jpeg');
   await uploadWithRetry(thumbPath, data.thumbnailBlob || data.blob, 'image/jpeg');
 
-  // 2. Insert record into database
   const { data: inserted, error: dbErr } = await supabase
     .from('images')
     .insert({
+      owner_id: userId,
       serial: data.serial.trim(),
       colour: data.colour.trim(),
       design_name: data.design_name?.trim() || null,
@@ -207,13 +270,13 @@ export async function addImage(
     .single();
 
   if (dbErr) {
-    // Clean up uploaded files if DB insert fails
     await supabase.storage.from(BUCKET_NAME).remove([imagePath, thumbPath]);
     throw new Error(dbErr.message);
   }
 
-  // 3. Pre-cache signed URLs
   const signedUrls = await ensureSignedUrls([imagePath, thumbPath]);
+  const mainUrl = signedUrls.get(imagePath);
+  const thumbUrl = signedUrls.get(thumbPath);
 
   return {
     id: inserted.id,
@@ -222,8 +285,8 @@ export async function addImage(
     colour: inserted.colour,
     design_name: inserted.design_name,
     storage_path: inserted.storage_path,
-    imageUrl: signedUrls.get(imagePath),
-    thumbnailUrl: signedUrls.get(thumbPath),
+    imageUrl: mainUrl || thumbUrl,
+    thumbnailUrl: thumbUrl || mainUrl,
     created_at: inserted.created_at,
   };
 }
@@ -236,11 +299,15 @@ export async function updateImage(
   updates: Partial<Pick<StoredImage, 'serial' | 'colour' | 'design_name' | 'blob' | 'thumbnailBlob'>>,
   _ownerId?: string
 ): Promise<StoredImage> {
+  if (isDevAuthBypassEnabled()) {
+    const devUser = getActiveDevProfile();
+    return devUpdateImage(id, updates, devUser.id);
+  }
+
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) throw new Error('Not authenticated');
   const userId = authData.user.id;
 
-  // If new photo blob provided, upload replacement and remove old files
   let newStoragePath: string | undefined = undefined;
 
   if (updates.blob) {
@@ -257,7 +324,6 @@ export async function updateImage(
     await uploadWithRetry(imagePath, updates.blob, 'image/jpeg');
     await uploadWithRetry(thumbPath, updates.thumbnailBlob || updates.blob, 'image/jpeg');
 
-    // Remove old files
     if (existing?.storage_path) {
       const oldThumb = existing.storage_path.replace('/images/', '/thumbs/');
       await supabase.storage.from(BUCKET_NAME).remove([existing.storage_path, oldThumb]);
@@ -304,9 +370,14 @@ export async function updateImage(
 }
 
 /**
- * Deletes an image: removes the photo & thumbnail from storage, and deletes the row from 'images'.
+ * Deletes an image.
  */
 export async function deleteImage(id: string, _ownerId?: string): Promise<void> {
+  if (isDevAuthBypassEnabled()) {
+    const devUser = getActiveDevProfile();
+    return devDeleteImage(id, devUser.id);
+  }
+
   const { data: existing } = await supabase
     .from('images')
     .select('storage_path')
@@ -325,21 +396,25 @@ export async function deleteImage(id: string, _ownerId?: string): Promise<void> 
 }
 
 /**
- * Saves extracted stock sheet rows to the 'extracted_rows' table for the current user.
+ * Saves extracted stock sheet rows for the active profile/user.
  */
 export async function saveExtractedRows(
   rows: Omit<ExtractedRowItem, 'ownerId'>[],
   _ownerId?: string
 ): Promise<void> {
+  if (isDevAuthBypassEnabled()) {
+    const devUser = getActiveDevProfile();
+    return devSaveExtractedRows(rows, devUser.id);
+  }
+
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) throw new Error('Not authenticated');
 
-  // 1. Delete previous extracted rows for this user
   await supabase.from('extracted_rows').delete().eq('owner_id', authData.user.id);
 
-  // 2. Insert new extracted rows
   if (rows.length > 0) {
     const payload = rows.map((r) => ({
+      owner_id: authData.user.id,
       serial: r.serial,
       colour: r.colour,
       design: r.design,
@@ -351,9 +426,14 @@ export async function saveExtractedRows(
 }
 
 /**
- * Retrieves all saved extracted stock sheet rows for the current user.
+ * Retrieves all saved extracted stock sheet rows for the active profile/user.
  */
 export async function getExtractedRows(_ownerId?: string): Promise<ExtractedRowItem[]> {
+  if (isDevAuthBypassEnabled()) {
+    const devUser = getActiveDevProfile();
+    return devGetExtractedRows(devUser.id);
+  }
+
   const { data, error } = await supabase
     .from('extracted_rows')
     .select('id, owner_id, serial, colour, design, pcs')
@@ -372,12 +452,17 @@ export async function getExtractedRows(_ownerId?: string): Promise<ExtractedRowI
 }
 
 /**
- * Saves generated catalogue cards to {user_id}/catalogues/{serial}.jpg and 'catalogues' table.
+ * Saves generated catalogue cards.
  */
 export async function saveGeneratedCatalogues(
   catalogues: { serial: string; blob: Blob }[],
   _ownerId?: string
 ): Promise<void> {
+  if (isDevAuthBypassEnabled()) {
+    const devUser = getActiveDevProfile();
+    return devSaveGeneratedCatalogues(catalogues, devUser.id);
+  }
+
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) throw new Error('Not authenticated');
   const userId = authData.user.id;
@@ -386,9 +471,9 @@ export async function saveGeneratedCatalogues(
     const storagePath = `${userId}/catalogues/${item.serial}.jpg`;
     await uploadWithRetry(storagePath, item.blob, 'image/jpeg');
 
-    // Upsert or insert catalogue row
     await supabase.from('catalogues').delete().eq('owner_id', userId).eq('serial', item.serial);
     await supabase.from('catalogues').insert({
+      owner_id: userId,
       serial: item.serial,
       storage_path: storagePath,
     });
@@ -396,9 +481,14 @@ export async function saveGeneratedCatalogues(
 }
 
 /**
- * Gets all generated catalogues for the current user.
+ * Gets all generated catalogues for the active profile/user.
  */
 export async function getGeneratedCatalogues(_ownerId?: string): Promise<GeneratedCatalogue[]> {
+  if (isDevAuthBypassEnabled()) {
+    const devUser = getActiveDevProfile();
+    return devGetGeneratedCatalogues(devUser.id);
+  }
+
   const { data, error } = await supabase
     .from('catalogues')
     .select('id, owner_id, serial, storage_path, created_at')
@@ -428,10 +518,13 @@ export async function saveSheetMapping(
   mapping: Record<string, unknown>,
   _ownerId?: string
 ): Promise<void> {
+  if (isDevAuthBypassEnabled()) {
+    return;
+  }
+
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) throw new Error('Not authenticated');
 
-  // Replace mapping for this sheet name
   await supabase
     .from('sheet_mappings')
     .delete()
@@ -439,6 +532,7 @@ export async function saveSheetMapping(
     .eq('sheet_name', sheetName.trim());
 
   const { error } = await supabase.from('sheet_mappings').insert({
+    owner_id: authData.user.id,
     sheet_name: sheetName.trim(),
     mapping,
   });
@@ -447,12 +541,16 @@ export async function saveSheetMapping(
 }
 
 /**
- * Gets saved column mapping for a sheet name from 'sheet_mappings' table.
+ * Gets saved column mapping for a sheet name.
  */
 export async function getSheetMapping(
   sheetName: string,
   _ownerId?: string
 ): Promise<ColumnMappingConfig | undefined> {
+  if (isDevAuthBypassEnabled()) {
+    return undefined;
+  }
+
   const { data, error } = await supabase
     .from('sheet_mappings')
     .select('owner_id, sheet_name, mapping')
@@ -470,22 +568,20 @@ export async function getSheetMapping(
 
 /**
  * RULE: NEW STOCK FILE REPLACES THE OLD ONE
- * Deletes ONLY:
- *   a) user's extracted_rows
- *   b) catalogues rows
- *   c) files under {user_id}/catalogues
- *
- * It must NEVER touch the images table or {user_id}/images and {user_id}/thumbs.
+ * Deletes ONLY extracted rows and catalogues for the active user.
  */
 export async function clearAllStockData(_ownerId?: string): Promise<void> {
+  if (isDevAuthBypassEnabled()) {
+    const devUser = getActiveDevProfile();
+    return devClearAllStockData(devUser.id);
+  }
+
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) return;
   const userId = authData.user.id;
 
-  // 1. Delete extracted_rows
   await supabase.from('extracted_rows').delete().eq('owner_id', userId);
 
-  // 2. Delete files under {user_id}/catalogues
   const { data: files } = await supabase.storage
     .from(BUCKET_NAME)
     .list(`${userId}/catalogues`);
@@ -496,20 +592,22 @@ export async function clearAllStockData(_ownerId?: string): Promise<void> {
     pathsToRemove.forEach((p) => signedUrlCache.delete(p));
   }
 
-  // 3. Delete catalogues rows
   await supabase.from('catalogues').delete().eq('owner_id', userId);
 }
 
 /**
- * Deletes ALL user data (images, stock rows, catalogues, sheet mappings, storage files).
- * Requires double confirmation from user in the UI.
+ * Deletes ALL user data (images, stock rows, catalogues) for active profile.
  */
 export async function clearAllLocalData(_ownerId?: string): Promise<void> {
+  if (isDevAuthBypassEnabled()) {
+    const devUser = getActiveDevProfile();
+    return devClearAllData(devUser.id);
+  }
+
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) return;
   const userId = authData.user.id;
 
-  // Delete all storage files under user's directory
   for (const folder of ['images', 'thumbs', 'catalogues']) {
     const { data: files } = await supabase.storage
       .from(BUCKET_NAME)
@@ -522,7 +620,6 @@ export async function clearAllLocalData(_ownerId?: string): Promise<void> {
     }
   }
 
-  // Delete from all tables
   await supabase.from('extracted_rows').delete().eq('owner_id', userId);
   await supabase.from('catalogues').delete().eq('owner_id', userId);
   await supabase.from('sheet_mappings').delete().eq('owner_id', userId);

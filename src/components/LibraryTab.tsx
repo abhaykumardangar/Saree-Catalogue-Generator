@@ -13,13 +13,21 @@ export const LibraryTab: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [thumbnailsMap, setThumbnailsMap] = useState<Map<string, string>>(new Map());
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Load images from storage layer
   const loadImages = async () => {
     setLoading(true);
-    const data = await listImages();
-    setImages(data);
-    setLoading(false);
+    setLoadError(null);
+    try {
+      const data = await listImages();
+      setImages(data);
+    } catch (err: unknown) {
+      console.error('Failed to load images:', err);
+      setLoadError(err instanceof Error ? err.message : 'Failed to load photos');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -31,8 +39,9 @@ export const LibraryTab: React.FC = () => {
     const newMap = new Map<string, string>();
 
     images.forEach((img) => {
-      if (img.thumbnailUrl) {
-        newMap.set(img.id, img.thumbnailUrl);
+      const url = img.thumbnailUrl || img.imageUrl;
+      if (url) {
+        newMap.set(img.id, url);
       } else if (img.thumbnailBlob || img.blob) {
         const blobToUse = (img.thumbnailBlob || img.blob)!;
         newMap.set(img.id, URL.createObjectURL(blobToUse));
@@ -152,6 +161,19 @@ export const LibraryTab: React.FC = () => {
               Clear
             </button>
           )}
+        </div>
+      )}
+
+      {/* Error Alert */}
+      {loadError && (
+        <div className="p-3 bg-red-950/60 border border-red-500/40 rounded-xl text-red-200 text-xs flex items-center justify-between">
+          <span>{loadError}</span>
+          <button
+            onClick={loadImages}
+            className="px-2.5 py-1 rounded bg-neutral-800 text-white font-medium hover:bg-neutral-700 ml-2 flex-shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
 
