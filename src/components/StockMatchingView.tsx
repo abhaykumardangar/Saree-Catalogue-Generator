@@ -66,14 +66,8 @@ export const StockMatchingView: React.FC<StockMatchingViewProps> = ({
     return matchStockRowsWithImages(stockRows, sharedImages);
   }, [stockRows, sharedImages]);
 
-  // Expand all serial groups by default when summary first loads
-  useEffect(() => {
-    if (matchingSummary.groups.length > 0 && expandedSerials.size === 0) {
-      const allKeys = new Set(matchingSummary.groups.map((g) => g.serial));
-      setExpandedSerials(allKeys);
-    }
-  }, [matchingSummary.groups.length]);
-
+  // All serial dropdowns start closed by default (empty set)
+  // Only the serial groups explicitly clicked by the user will open.
   const toggleSerialExpand = (serial: string) => {
     setExpandedSerials((prev) => {
       const next = new Set(prev);
@@ -81,6 +75,14 @@ export const StockMatchingView: React.FC<StockMatchingViewProps> = ({
       else next.add(serial);
       return next;
     });
+  };
+
+  const handleExpandAll = () => {
+    setExpandedSerials(new Set(matchingSummary.groups.map((g) => g.serial)));
+  };
+
+  const handleCollapseAll = () => {
+    setExpandedSerials(new Set());
   };
 
   // Filter groups according to search and filter tab
@@ -240,6 +242,32 @@ export const StockMatchingView: React.FC<StockMatchingViewProps> = ({
             placeholder="Search serial, colour or design..."
             className="w-full h-9 pl-8 pr-3 rounded-xl bg-neutral-900 border border-neutral-800 text-white placeholder-neutral-500 text-xs focus:outline-none focus:border-indigo-500"
           />
+        </div>
+
+        {/* Serial Count & Accordion Controls */}
+        <div className="flex items-center justify-between px-1 pt-1 text-[11px] text-neutral-400">
+          <span>
+            {filteredGroups.length} Serials {expandedSerials.size > 0 ? `(${expandedSerials.size} open)` : '(all closed)'}
+          </span>
+          <div className="flex items-center gap-2.5">
+            {expandedSerials.size > 0 ? (
+              <button
+                type="button"
+                onClick={handleCollapseAll}
+                className="text-neutral-400 hover:text-white transition-colors"
+              >
+                Collapse All
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleExpandAll}
+                className="text-indigo-400 hover:text-indigo-300 font-medium transition-colors"
+              >
+                Expand All
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

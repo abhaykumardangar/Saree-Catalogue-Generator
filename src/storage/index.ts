@@ -388,10 +388,13 @@ export async function saveExtractedRows(
   _ownerId?: string
 ): Promise<void> {
   const { data: authData } = await supabase.auth.getUser();
-  const userId = authData?.user?.id || 'dev-user-1';
+  if (!authData?.user?.id) {
+    throw new Error('Authentication required: user must be logged in to save stock sheet rows.');
+  }
+  const userId = authData.user.id;
 
   try {
-    if (authData?.user) {
+    if (authData.user) {
       await supabase.from('extracted_rows').delete().eq('owner_id', userId);
 
       if (rows.length > 0) {

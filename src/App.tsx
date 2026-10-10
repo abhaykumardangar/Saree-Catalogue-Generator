@@ -95,8 +95,8 @@ export function App() {
         return;
       }
 
-      // 2. Silent background auto-login strictly restricted to local development
-      if (import.meta.env.DEV && import.meta.env.VITE_DEV_AUTH_BYPASS !== 'false') {
+      // 2. Silent background auto-login strictly restricted to local development mode
+      if (import.meta.env.DEV && import.meta.env.VITE_DEV_AUTH_BYPASS === 'true') {
         const { data, error } = await supabase.auth.signInWithPassword({
           email: DEFAULT_AUTH_EMAIL,
           password: DEFAULT_AUTH_PASSWORD,
@@ -123,6 +123,14 @@ export function App() {
   };
 
   useEffect(() => {
+    // Purge any legacy developer mode keys from localStorage
+    try {
+      localStorage.removeItem('active_dev_profile_id');
+      localStorage.removeItem('saree_extracted_rows_dev');
+    } catch {
+      // Ignore
+    }
+
     attemptConnect();
 
     const {
@@ -228,20 +236,6 @@ export function App() {
           <RefreshCw className="w-4 h-4" />
           <span>I Ran the Query - Connect Now</span>
         </button>
-
-        {import.meta.env.DEV && (
-          <button
-            onClick={() => {
-              setSession({
-                user: { id: 'preview-user-1', email: 'admin@saree.com' },
-              } as any);
-              setAuthError(null);
-            }}
-            className="w-full py-2.5 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-neutral-300 text-xs font-semibold border border-neutral-800 transition-all mb-3 active:scale-[0.98]"
-          >
-            Continue to App (Dev Preview Mode)
-          </button>
-        )}
 
         <button
           onClick={() => setShowManualLogin(true)}

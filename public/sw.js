@@ -8,7 +8,7 @@
  * - Only cache static app assets (HTML, CSS, JS, Fonts, Icons).
  */
 
-const CACHE_NAME = 'saree-catalogue-v1';
+const CACHE_NAME = 'saree-catalogue-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
