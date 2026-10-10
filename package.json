@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:vreport": "node scripts/test_vreport_import.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",

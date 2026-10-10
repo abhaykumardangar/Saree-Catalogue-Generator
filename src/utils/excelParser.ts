@@ -223,8 +223,9 @@ export function processAndGroupRows(
       }
     }
 
-    // Skip entirely empty records (no serial and no colour and no pcs)
-    if (!serial && !colour && pcs === 0) {
+    // A valid saree combination must have both a serial number and a colour name.
+    // Skip invalid rows, incomplete single-word entries (e.g. "5744" missing colour) and non-saree notes (e.g. "SAMPLE")
+    if (!serial || !colour) {
       continue;
     }
 
@@ -234,9 +235,6 @@ export function processAndGroupRows(
 
     if (!groupedMap.has(groupKey)) {
       const errorSet = new Set<string>();
-      if (!serial) errorSet.add('Missing serial number');
-      if (!colour) errorSet.add('Missing colour name');
-
       groupedMap.set(groupKey, {
         canonicalSerial: serial,
         canonicalColour: colour,
