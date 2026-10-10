@@ -7,7 +7,8 @@
     "dev": "vite --host",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test:vreport": "node scripts/test_vreport_import.mjs"
+    "test:vreport": "node scripts/test_vreport_import.mjs",
+    "test:stage3a": "node scripts/verify_stage3a_all.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",

@@ -382,8 +382,13 @@ export async function saveExtractedRows(
           design: r.design,
           pcs: r.pcs,
         }));
-        const { error } = await supabase.from('extracted_rows').insert(payload);
-        if (error) throw error;
+
+        const BATCH_SIZE = 200;
+        for (let i = 0; i < payload.length; i += BATCH_SIZE) {
+          const chunk = payload.slice(i, i + BATCH_SIZE);
+          const { error } = await supabase.from('extracted_rows').insert(chunk);
+          if (error) throw error;
+        }
       }
     } else {
       localStorage.setItem('saree_extracted_rows', JSON.stringify(rows));
@@ -401,10 +406,18 @@ export async function saveExtractedRows(
  */
 export async function getExtractedRows(_ownerId?: string): Promise<ExtractedRowItem[]> {
   try {
-    const { data, error } = await supabase
+    const { data: authData } = await supabase.auth.getUser();
+    let query = supabase
       .from('extracted_rows')
       .select('id, owner_id, serial, colour, design, pcs')
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: true })
+      .limit(5000);
+
+    if (authData?.user?.id) {
+      query = query.eq('owner_id', authData.user.id);
+    }
+
+    const { data, error } = await query;
 
     if (!error && data && data.length > 0) {
       return data.map((r) => ({

@@ -13,14 +13,74 @@ import { Loader2, Database, AlertCircle, RefreshCw, Copy, Check } from 'lucide-r
 export const DEFAULT_AUTH_EMAIL = 'admin@saree.com';
 export const DEFAULT_AUTH_PASSWORD = 'password123';
 
+const VALID_TABS: TabType[] = ['library', 'stocksheet', 'catalogues'];
+
+function getInitialTab(): TabType {
+  if (typeof window !== 'undefined') {
+    // 1. Check URL hash (e.g. #/stocksheet or #stocksheet)
+    const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase() as TabType;
+    if (VALID_TABS.includes(hash)) {
+      return hash;
+    }
+
+    // 2. Check localStorage
+    try {
+      const saved = localStorage.getItem('saree_active_tab') as TabType;
+      if (VALID_TABS.includes(saved)) {
+        return saved;
+      }
+    } catch (e) {
+      // Ignore
+    }
+  }
+  return 'library';
+}
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [showManualLogin, setShowManualLogin] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
-  const [currentTab, setCurrentTab] = useState<TabType>('library');
+  const [currentTab, setCurrentTab] = useState<TabType>(getInitialTab);
   const [refreshKey, setRefreshKey] = useState(0);
+
+  const handleTabChange = (tab: TabType) => {
+    setCurrentTab(tab);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('saree_active_tab', tab);
+        window.history.replaceState(null, '', `#/${tab}`);
+      } catch (e) {
+        // Ignore
+      }
+    }
+  };
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase() as TabType;
+      if (VALID_TABS.includes(hash)) {
+        setCurrentTab(hash);
+      }
+    };
+
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('saree_active_tab', currentTab);
+        if (!window.location.hash || window.location.hash === '#' || window.location.hash === '#/') {
+          window.history.replaceState(null, '', `#/${currentTab}`);
+        }
+      } catch (e) {
+        // Ignore
+      }
+    }
+  }, [currentTab]);
 
   const attemptConnect = async () => {
     setLoading(true);
@@ -235,7 +295,7 @@ export function App() {
         {currentTab === 'catalogues' && <CataloguesPlaceholder />}
       </main>
 
-      <BottomNav currentTab={currentTab} onTabChange={setCurrentTab} />
+      <BottomNav currentTab={currentTab} onTabChange={handleTabChange} />
     </div>
   );
 }
