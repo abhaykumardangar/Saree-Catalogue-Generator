@@ -43,7 +43,7 @@ export interface ColumnMappingConfig {
   pcsCols?: string[];
 }
 
-const BUCKET_NAME = 'saree';
+export const BUCKET_NAME = 'saree';
 const SIGNED_URL_EXPIRY_SECONDS = 3600; // 1 hour
 
 // In-memory cache for signed URLs so scrolling remains instant without constant re-fetching

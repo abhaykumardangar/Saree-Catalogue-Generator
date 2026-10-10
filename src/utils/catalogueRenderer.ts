@@ -395,7 +395,107 @@ export async function renderCatalogueCardToCanvas(
 }
 
 /**
- * Generates an exported JPEG Blob with max dimension <= 2000px
+ * Injects a standard EXIF APP1 segment containing DateTime and DateTimeOriginal.
+ * This ensures photo viewers, metadata readers, and operating systems recognize the exact creation timestamp.
+ */
+export function injectExifTimestamp(jpegBytes: Uint8Array, date: Date = new Date()): Uint8Array {
+  // Only inject if it's a valid JPEG starting with SOI (0xFF, 0xD8)
+  if (jpegBytes.length < 4 || jpegBytes[0] !== 0xff || jpegBytes[1] !== 0xd8) {
+    return jpegBytes;
+  }
+
+  // If an APP1 segment is already present right after SOI, don't duplicate
+  if (jpegBytes[2] === 0xff && jpegBytes[3] === 0xe1) {
+    return jpegBytes;
+  }
+
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const YYYY = date.getFullYear();
+  const MM = pad(date.getMonth() + 1);
+  const DD = pad(date.getDate());
+  const hh = pad(date.getHours());
+  const mm = pad(date.getMinutes());
+  const ss = pad(date.getSeconds());
+  const dateStr = `${YYYY}:${MM}:${DD} ${hh}:${mm}:${ss}\0`;
+  const softwareStr = 'Saree Catalogue Generator\0';
+
+  const tiffSize = 126;
+  const tiffBuf = new Uint8Array(tiffSize);
+  const view = new DataView(tiffBuf.buffer);
+
+  // TIFF Header (Little Endian 'II')
+  tiffBuf[0] = 0x49;
+  tiffBuf[1] = 0x49;
+  view.setUint16(2, 42, true);
+  view.setUint32(4, 8, true); // Offset to IFD0
+
+  // IFD0 at offset 8
+  let p = 8;
+  view.setUint16(p, 3, true); p += 2; // 3 tags
+
+  // Tag 1: 0x0131 Software
+  view.setUint16(p, 0x0131, true); p += 2;
+  view.setUint16(p, 2, true); p += 2; // ASCII
+  view.setUint32(p, softwareStr.length, true); p += 4;
+  view.setUint32(p, 80, true); p += 4;
+
+  // Tag 2: 0x0132 DateTime
+  view.setUint16(p, 0x0132, true); p += 2;
+  view.setUint16(p, 2, true); p += 2; // ASCII
+  view.setUint32(p, dateStr.length, true); p += 4;
+  view.setUint32(p, 106, true); p += 4;
+
+  // Tag 3: 0x8769 ExifOffset
+  view.setUint16(p, 0x8769, true); p += 2;
+  view.setUint16(p, 4, true); p += 2; // LONG
+  view.setUint32(p, 1, true); p += 4;
+  view.setUint32(p, 50, true); p += 4; // SubIFD at 50
+
+  view.setUint32(p, 0, true); p += 4;
+
+  // Exif SubIFD at 50
+  p = 50;
+  view.setUint16(p, 2, true); p += 2; // 2 tags
+
+  // SubTag 1: 0x9003 DateTimeOriginal
+  view.setUint16(p, 0x9003, true); p += 2;
+  view.setUint16(p, 2, true); p += 2; // ASCII
+  view.setUint32(p, dateStr.length, true); p += 4;
+  view.setUint32(p, 106, true); p += 4;
+
+  // SubTag 2: 0x9004 DateTimeDigitized
+  view.setUint16(p, 0x9004, true); p += 2;
+  view.setUint16(p, 2, true); p += 2; // ASCII
+  view.setUint32(p, dateStr.length, true); p += 4;
+  view.setUint32(p, 106, true); p += 4;
+
+  view.setUint32(p, 0, true); p += 4;
+
+  // String values
+  const enc = new TextEncoder();
+  tiffBuf.set(enc.encode(softwareStr), 80);
+  tiffBuf.set(enc.encode(dateStr), 106);
+
+  // APP1 segment: 0xFF 0xE1 + 2-byte Length + "Exif\0\0" + TIFF
+  const app1PayloadSize = 2 + 6 + tiffSize;
+  const app1 = new Uint8Array(2 + 2 + 6 + tiffSize);
+  app1[0] = 0xff;
+  app1[1] = 0xe1;
+  const app1View = new DataView(app1.buffer);
+  app1View.setUint16(2, app1PayloadSize, false); // Big endian
+  app1.set(enc.encode('Exif\0\0'), 4);
+  app1.set(tiffBuf, 10);
+
+  // Splice after SOI (offset 2)
+  const combined = new Uint8Array(2 + app1.length + (jpegBytes.length - 2));
+  combined.set(jpegBytes.subarray(0, 2), 0);
+  combined.set(app1, 2);
+  combined.set(jpegBytes.subarray(2), 2 + app1.length);
+  return combined;
+}
+
+/**
+ * Generates an exported JPEG Blob with max dimension <= 2000px and valid EXIF date metadata.
  */
 export async function generateCatalogueJpegBlob(
   serial: string,
@@ -405,6 +505,8 @@ export async function generateCatalogueJpegBlob(
 ): Promise<Blob> {
   const canvas = document.createElement('canvas');
   await renderCatalogueCardToCanvas(canvas, serial, designName, matchedColours);
+
+  let targetCanvas = canvas;
 
   // Ensure export dimensions never exceed 2000px
   if (canvas.width > CATALOGUE_MAX_DIMENSION || canvas.height > CATALOGUE_MAX_DIMENSION) {
@@ -418,21 +520,19 @@ export async function generateCatalogueJpegBlob(
     const scaledCtx = scaledCanvas.getContext('2d');
     if (scaledCtx) {
       scaledCtx.drawImage(canvas, 0, 0, scaledCanvas.width, scaledCanvas.height);
-      return new Promise((resolve, reject) => {
-        scaledCanvas.toBlob(
-          (blob) => (blob ? resolve(blob) : reject(new Error('Canvas toBlob failed'))),
-          'image/jpeg',
-          quality
-        );
-      });
+      targetCanvas = scaledCanvas;
     }
   }
 
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
+  const rawBlob = await new Promise<Blob>((resolve, reject) => {
+    targetCanvas.toBlob(
       (blob) => (blob ? resolve(blob) : reject(new Error('Canvas toBlob failed'))),
       'image/jpeg',
       quality
     );
   });
+
+  const arrayBuffer = await rawBlob.arrayBuffer();
+  const taggedBytes = injectExifTimestamp(new Uint8Array(arrayBuffer), new Date());
+  return new Blob([taggedBytes as unknown as BlobPart], { type: 'image/jpeg' });
 }

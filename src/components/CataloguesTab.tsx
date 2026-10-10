@@ -214,10 +214,10 @@ export const CataloguesTab: React.FC = () => {
       await downloadAllCataloguesAsZip(catalogues, (current, total) => {
         setZipProgress({ current, total });
       });
-      setSuccessNotice(`ZIP archive downloaded successfully!`);
+      setSuccessNotice(`ZIP archive downloaded successfully with ${catalogues.length} catalogues!`);
     } catch (err) {
       console.error('ZIP download failed:', err);
-      setErrorNotice('Failed to create ZIP archive.');
+      setErrorNotice(err instanceof Error ? err.message : 'Failed to create ZIP archive.');
     } finally {
       setIsDownloadingZip(false);
       setZipProgress(null);
@@ -415,7 +415,7 @@ export const CataloguesTab: React.FC = () => {
                       </button>
 
                       <button
-                        onClick={() => cat.imageUrl && downloadSingleCatalogue(cat.imageUrl, cat.serial)}
+                        onClick={() => cat.imageUrl && downloadSingleCatalogue(cat.imageUrl, cat.serial, cat.storage_path)}
                         className="py-1 px-1 rounded-lg bg-neutral-950 hover:bg-neutral-800 text-neutral-300 text-[10px] font-semibold flex items-center justify-center gap-1 transition-all"
                         title="Download JPEG"
                       >
@@ -424,7 +424,7 @@ export const CataloguesTab: React.FC = () => {
                       </button>
 
                       <button
-                        onClick={() => cat.imageUrl && shareCatalogueImage(cat.imageUrl, cat.serial)}
+                        onClick={() => cat.imageUrl && shareCatalogueImage(cat.imageUrl, cat.serial, cat.storage_path)}
                         className="py-1 px-1 rounded-lg bg-neutral-950 hover:bg-neutral-800 text-neutral-300 text-[10px] font-semibold flex items-center justify-center gap-1 transition-all"
                         title="Share Image"
                       >
@@ -689,7 +689,11 @@ export const CataloguesTab: React.FC = () => {
               <button
                 onClick={() =>
                   previewCatalogue.imageUrl &&
-                  downloadSingleCatalogue(previewCatalogue.imageUrl, previewCatalogue.serial)
+                  downloadSingleCatalogue(
+                    previewCatalogue.imageUrl,
+                    previewCatalogue.serial,
+                    previewCatalogue.storage_path
+                  )
                 }
                 className="p-2 rounded-xl bg-neutral-900 text-emerald-400 hover:bg-neutral-800 transition-all"
                 title="Download"
@@ -700,7 +704,11 @@ export const CataloguesTab: React.FC = () => {
               <button
                 onClick={() =>
                   previewCatalogue.imageUrl &&
-                  shareCatalogueImage(previewCatalogue.imageUrl, previewCatalogue.serial)
+                  shareCatalogueImage(
+                    previewCatalogue.imageUrl,
+                    previewCatalogue.serial,
+                    previewCatalogue.storage_path
+                  )
                 }
                 className="p-2 rounded-xl bg-neutral-900 text-sky-400 hover:bg-neutral-800 transition-all"
                 title="Share"
