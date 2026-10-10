@@ -24,8 +24,17 @@ interface DevSareeDB extends DBSchema {
   };
 }
 
-const DEV_DB_NAME = 'saree_dev_bypass_db';
+const DEV_DB_NAME = 'saree_dev_db_v2';
 const DEV_DB_VERSION = 1;
+
+// Clean up old DB that might have had seed/dummy data
+if (typeof window !== 'undefined' && window.indexedDB) {
+  try {
+    window.indexedDB.deleteDatabase('saree_dev_bypass_db');
+  } catch (e) {
+    // Ignore cleanup errors
+  }
+}
 
 let dbPromise: Promise<IDBPDatabase<DevSareeDB>> | null = null;
 
@@ -55,118 +64,6 @@ function getDevDB(): Promise<IDBPDatabase<DevSareeDB>> {
   return dbPromise;
 }
 
-// Generate colored sample saree photo blob for test seed
-function createSampleBlob(text: string, hexColor: string): Promise<Blob> {
-  return new Promise((resolve) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 600;
-    canvas.height = 800;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      resolve(new Blob(['dummy'], { type: 'image/jpeg' }));
-      return;
-    }
-
-    ctx.fillStyle = hexColor;
-    ctx.fillRect(0, 0, 600, 800);
-
-    // Decorative saree border
-    ctx.strokeStyle = '#fef08a';
-    ctx.lineWidth = 14;
-    ctx.strokeRect(20, 20, 560, 760);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 36px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(text, 300, 380);
-
-    ctx.font = '22px sans-serif';
-    ctx.fillStyle = '#fef08a';
-    ctx.fillText('Sample Test Saree', 300, 430);
-
-    canvas.toBlob((b) => resolve(b || new Blob()), 'image/jpeg', 0.85);
-  });
-}
-
-/**
- * Seed initial sample datasets for the 3 developer profiles if empty
- */
-export async function seedDevProfileIfEmpty(devUserId: string): Promise<void> {
-  const db = await getDevDB();
-  const existing = await db.getAllFromIndex('images', 'by-owner', devUserId);
-  if (existing.length > 0) return;
-
-  if (devUserId === 'dev-user-1') {
-    // Developer 1 Dataset (Serial 5524)
-    const b1 = await createSampleBlob('5524 - N BLUE', '#1e3a8a');
-    const b2 = await createSampleBlob('5524 - B GREEN', '#065f46');
-
-    await devAddImage({
-      serial: '5524',
-      colour: 'N BLUE',
-      design_name: 'SD JAI HO',
-      blob: b1,
-      thumbnailBlob: b1,
-    }, devUserId);
-
-    await devAddImage({
-      serial: '5524',
-      colour: 'B GREEN',
-      design_name: 'SD JAI HO',
-      blob: b2,
-      thumbnailBlob: b2,
-    }, devUserId);
-  } else if (devUserId === 'dev-user-2') {
-    // Developer 2 Dataset (Serial 1901)
-    const b1 = await createSampleBlob('1901 - RED', '#991b1b');
-    const b2 = await createSampleBlob('1901 - MARUN', '#701a75');
-    const b3 = await createSampleBlob('1901 - RAMA', '#0f766e');
-
-    await devAddImage({
-      serial: '1901',
-      colour: 'RED',
-      design_name: 'SL PEDDI',
-      blob: b1,
-      thumbnailBlob: b1,
-    }, devUserId);
-
-    await devAddImage({
-      serial: '1901',
-      colour: 'MARUN',
-      design_name: 'SL PEDDI',
-      blob: b2,
-      thumbnailBlob: b2,
-    }, devUserId);
-
-    await devAddImage({
-      serial: '1901',
-      colour: 'RAMA',
-      design_name: 'SL PEDDI',
-      blob: b3,
-      thumbnailBlob: b3,
-    }, devUserId);
-  } else if (devUserId === 'dev-user-3') {
-    // Developer 3 Dataset (Serial 5717)
-    const b1 = await createSampleBlob('5717 - C GREEN', '#15803d');
-    const b2 = await createSampleBlob('5717 - PICH', '#ea580c');
-
-    await devAddImage({
-      serial: '5717',
-      colour: 'C GREEN',
-      design_name: 'SD ZIG ZAG',
-      blob: b1,
-      thumbnailBlob: b1,
-    }, devUserId);
-
-    await devAddImage({
-      serial: '5717',
-      colour: 'PICH',
-      design_name: 'SD ZIG ZAG',
-      blob: b2,
-      thumbnailBlob: b2,
-    }, devUserId);
-  }
-}
 
 export async function devListImages(ownerId: string): Promise<StoredImage[]> {
   const db = await getDevDB();

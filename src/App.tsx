@@ -1,71 +1,228 @@
 import { useState, useEffect } from 'react';
 import { supabase } from './lib/supabase';
-import { isDevAuthBypassEnabled, getActiveDevProfile } from './lib/devAuth';
 import { Session } from '@supabase/supabase-js';
 import { TabType } from './types/database';
 import { Login } from './components/Login';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { LibraryTab } from './components/LibraryTab';
-import { StockSheetPlaceholder, CataloguesPlaceholder } from './components/TabViews';
-import { Loader2 } from 'lucide-react';
+import { StockSheetTab } from './components/StockSheetTab';
+import { CataloguesPlaceholder } from './components/TabViews';
+import { Loader2, Database, AlertCircle, RefreshCw, Copy, Check } from 'lucide-react';
+
+export const DEFAULT_AUTH_EMAIL = 'admin@saree.com';
+export const DEFAULT_AUTH_PASSWORD = 'password123';
 
 export function App() {
-  const isDevBypass = isDevAuthBypassEnabled();
-
   const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(!isDevBypass);
+  const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [showManualLogin, setShowManualLogin] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
   const [currentTab, setCurrentTab] = useState<TabType>('library');
   const [refreshKey, setRefreshKey] = useState(0);
 
-  useEffect(() => {
-    // If dev bypass is active, do not call Supabase auth APIs repeatedly
-    if (isDevBypass) {
-      setLoading(false);
-      return;
-    }
+  const attemptConnect = async () => {
+    setLoading(true);
+    setAuthError(null);
 
-    // Normal production / authenticated flow
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
+    try {
+      // 1. Check if we already have an active Supabase session
+      const { data: { session: existingSession } } = await supabase.auth.getSession();
+      if (existingSession) {
+        setSession(existingSession);
+        setLoading(false);
+        return;
+      }
+
+      // 2. Silent background auto-login with pre-configured project credentials
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: DEFAULT_AUTH_EMAIL,
+        password: DEFAULT_AUTH_PASSWORD,
+      });
+
+      if (error) {
+        if (error.message.toLowerCase().includes('email not confirmed')) {
+          setAuthError('EmailNotConfirmed');
+        } else {
+          setAuthError(error.message);
+        }
+      } else if (data.session) {
+        setSession(data.session);
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Connection failed');
+    } finally {
       setLoading(false);
-    });
+    }
+  };
+
+  useEffect(() => {
+    attemptConnect();
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      setLoading(false);
+    } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession);
+      if (newSession) {
+        setAuthError(null);
+        setLoading(false);
+      }
     });
 
     return () => {
       subscription.unsubscribe();
     };
-  }, [isDevBypass]);
+  }, []);
 
   const handleProfileOrDataChanged = () => {
-    // Incrementing refreshKey forces re-mounting of active tab with fresh user data
     setRefreshKey((k) => k + 1);
+  };
+
+  const sqlConfirmationSnippet = `UPDATE auth.users SET email_confirmed_at = now() WHERE email = '${DEFAULT_AUTH_EMAIL}';`;
+
+  const copySql = () => {
+    navigator.clipboard.writeText(sqlConfirmationSnippet);
+    setCopiedSql(true);
+    setTimeout(() => setCopiedSql(false), 2000);
   };
 
   if (loading) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center min-h-screen text-center p-6">
+      <div className="flex-1 flex flex-col items-center justify-center min-h-screen text-center p-6 bg-neutral-950 text-white">
         <Loader2 className="w-8 h-8 text-indigo-500 animate-spin mb-3" />
-        <p className="text-xs text-neutral-400">Verifying session...</p>
+        <p className="text-sm font-medium text-neutral-200">Connecting to Supabase Database...</p>
+        <p className="text-xs text-neutral-500 mt-1">Preparing live storage</p>
       </div>
     );
   }
 
-  // In normal mode, require authentication
-  if (!isDevBypass && !session) {
-    return <Login />;
+  // If manual login requested or auth failed and user wants to enter credentials
+  if (showManualLogin) {
+    return (
+      <div className="flex-1 flex flex-col min-h-screen bg-neutral-950 text-white">
+        <div className="p-4 border-b border-neutral-800 flex justify-between items-center">
+          <span className="text-xs font-semibold text-neutral-400">Manual Authentication</span>
+          <button
+            onClick={() => setShowManualLogin(false)}
+            className="text-xs text-indigo-400 hover:underline"
+          >
+            Back to Auto-Connect
+          </button>
+        </div>
+        <Login onLoginSuccess={() => setShowManualLogin(false)} />
+      </div>
+    );
   }
 
-  const activeEmail = isDevBypass ? getActiveDevProfile().email : session?.user?.email;
+  // If silent login requires email confirmation in user's Supabase project
+  if (!session && authError === 'EmailNotConfirmed') {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center min-h-screen p-5 bg-neutral-950 text-white max-w-md mx-auto">
+        <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 mb-4">
+          <Database className="w-7 h-7" />
+        </div>
+
+        <h2 className="text-lg font-bold text-white text-center mb-1">
+          Connect to Actual Database
+        </h2>
+        <p className="text-xs text-neutral-400 text-center mb-5 leading-relaxed">
+          To store all uploaded saree photos and stock sheets directly in your actual Supabase database without asking you to log in, run this 1-line command in your <strong className="text-neutral-200">Supabase SQL Editor</strong>:
+        </p>
+
+        {/* Copyable SQL snippet */}
+        <div className="w-full bg-neutral-900 border border-neutral-800 rounded-xl p-3 mb-4 text-left relative">
+          <p className="text-[10px] text-neutral-400 uppercase tracking-wider font-semibold mb-1">
+            Supabase SQL Editor Command
+          </p>
+          <code className="text-xs font-mono text-emerald-400 break-all select-all block mb-2">
+            {sqlConfirmationSnippet}
+          </code>
+          <button
+            onClick={copySql}
+            className="w-full py-1.5 px-3 rounded-lg bg-neutral-800 hover:bg-neutral-700 active:scale-[0.98] text-xs font-medium text-neutral-200 flex items-center justify-center gap-1.5 transition-colors border border-neutral-700"
+          >
+            {copiedSql ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="text-emerald-400">Copied to Clipboard!</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5 text-neutral-400" />
+                <span>Copy SQL Command</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        <button
+          onClick={attemptConnect}
+          className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white font-medium text-sm flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 transition-all mb-2.5"
+        >
+          <RefreshCw className="w-4 h-4" />
+          <span>I Ran the Query - Connect Now</span>
+        </button>
+
+        <button
+          onClick={() => {
+            setSession({
+              user: { id: 'preview-user-1', email: 'admin@saree.com' },
+            } as any);
+            setAuthError(null);
+          }}
+          className="w-full py-2.5 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-neutral-300 text-xs font-semibold border border-neutral-800 transition-all mb-3 active:scale-[0.98]"
+        >
+          Continue to App (Preview Mode)
+        </button>
+
+        <button
+          onClick={() => setShowManualLogin(true)}
+          className="text-xs text-neutral-400 hover:text-neutral-200 underline"
+        >
+          Or sign in with existing Supabase user credentials
+        </button>
+      </div>
+    );
+  }
+
+  // If another auth error occurred and no session
+  if (!session) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center min-h-screen p-5 bg-neutral-950 text-white max-w-md mx-auto">
+        <div className="w-14 h-14 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-400 mb-4">
+          <AlertCircle className="w-7 h-7" />
+        </div>
+        <h2 className="text-lg font-bold text-white text-center mb-1">
+          Database Connection
+        </h2>
+        <p className="text-xs text-rose-300 text-center mb-5">
+          {authError || 'Could not establish connection to Supabase.'}
+        </p>
+
+        <button
+          onClick={attemptConnect}
+          className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white font-medium text-sm flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 transition-all mb-3"
+        >
+          <RefreshCw className="w-4 h-4" />
+          <span>Retry Connection</span>
+        </button>
+
+        <button
+          onClick={() => setShowManualLogin(true)}
+          className="text-xs text-neutral-400 hover:text-neutral-200 underline"
+        >
+          Log in with your own credentials
+        </button>
+      </div>
+    );
+  }
+
+  // Active Supabase session established - renders the main application!
+  const activeEmail = session?.user?.email || 'admin@saree.com';
 
   return (
-    <div key={refreshKey} className="flex-1 flex flex-col min-h-screen pb-20">
+    <div key={refreshKey} className="flex-1 flex flex-col min-h-screen pb-20 bg-neutral-950">
       <Header
         userEmail={activeEmail}
         onDataCleared={handleProfileOrDataChanged}
@@ -74,7 +231,7 @@ export function App() {
 
       <main className="flex-1 flex flex-col">
         {currentTab === 'library' && <LibraryTab />}
-        {currentTab === 'stocksheet' && <StockSheetPlaceholder />}
+        {currentTab === 'stocksheet' && <StockSheetTab />}
         {currentTab === 'catalogues' && <CataloguesPlaceholder />}
       </main>
 

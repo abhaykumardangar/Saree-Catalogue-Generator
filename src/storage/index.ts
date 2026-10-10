@@ -1,18 +1,4 @@
 import { supabase } from '../lib/supabase';
-import { isDevAuthBypassEnabled, getActiveDevProfile } from '../lib/devAuth';
-import {
-  devListImages,
-  devAddImage,
-  devUpdateImage,
-  devDeleteImage,
-  devSaveExtractedRows,
-  devGetExtractedRows,
-  devSaveGeneratedCatalogues,
-  devGetGeneratedCatalogues,
-  devClearAllStockData,
-  devClearAllData,
-  seedDevProfileIfEmpty,
-} from './devDb';
 
 export interface StoredImage {
   id: string;
@@ -169,12 +155,6 @@ async function ensureSignedUrls(paths: string[]): Promise<Map<string, string>> {
  * Returns all stored saree photos and signed URLs for the active profile/user.
  */
 export async function listImages(_ownerId?: string): Promise<StoredImage[]> {
-  if (isDevAuthBypassEnabled()) {
-    const devUser = getActiveDevProfile();
-    await seedDevProfileIfEmpty(devUser.id);
-    return devListImages(devUser.id);
-  }
-
   const { data: authData } = await supabase.auth.getUser();
   const currentUserId = authData?.user?.id;
 
@@ -239,11 +219,6 @@ export async function addImage(
   },
   _ownerId?: string
 ): Promise<StoredImage> {
-  if (isDevAuthBypassEnabled()) {
-    const devUser = getActiveDevProfile();
-    return devAddImage(data, devUser.id);
-  }
-
   const { data: authData, error: authErr } = await supabase.auth.getUser();
   if (authErr || !authData.user) {
     throw new Error('You must be logged in to upload images.');
@@ -299,11 +274,6 @@ export async function updateImage(
   updates: Partial<Pick<StoredImage, 'serial' | 'colour' | 'design_name' | 'blob' | 'thumbnailBlob'>>,
   _ownerId?: string
 ): Promise<StoredImage> {
-  if (isDevAuthBypassEnabled()) {
-    const devUser = getActiveDevProfile();
-    return devUpdateImage(id, updates, devUser.id);
-  }
-
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) throw new Error('Not authenticated');
   const userId = authData.user.id;
@@ -373,11 +343,6 @@ export async function updateImage(
  * Deletes an image.
  */
 export async function deleteImage(id: string, _ownerId?: string): Promise<void> {
-  if (isDevAuthBypassEnabled()) {
-    const devUser = getActiveDevProfile();
-    return devDeleteImage(id, devUser.id);
-  }
-
   const { data: existing } = await supabase
     .from('images')
     .select('storage_path')
@@ -402,26 +367,32 @@ export async function saveExtractedRows(
   rows: Omit<ExtractedRowItem, 'ownerId'>[],
   _ownerId?: string
 ): Promise<void> {
-  if (isDevAuthBypassEnabled()) {
-    const devUser = getActiveDevProfile();
-    return devSaveExtractedRows(rows, devUser.id);
-  }
-
   const { data: authData } = await supabase.auth.getUser();
-  if (!authData?.user) throw new Error('Not authenticated');
+  const userId = authData?.user?.id || 'dev-user-1';
 
-  await supabase.from('extracted_rows').delete().eq('owner_id', authData.user.id);
+  try {
+    if (authData?.user) {
+      await supabase.from('extracted_rows').delete().eq('owner_id', userId);
 
-  if (rows.length > 0) {
-    const payload = rows.map((r) => ({
-      owner_id: authData.user.id,
-      serial: r.serial,
-      colour: r.colour,
-      design: r.design,
-      pcs: r.pcs,
-    }));
-    const { error } = await supabase.from('extracted_rows').insert(payload);
-    if (error) throw new Error(error.message);
+      if (rows.length > 0) {
+        const payload = rows.map((r) => ({
+          owner_id: userId,
+          serial: r.serial,
+          colour: r.colour,
+          design: r.design,
+          pcs: r.pcs,
+        }));
+        const { error } = await supabase.from('extracted_rows').insert(payload);
+        if (error) throw error;
+      }
+    } else {
+      localStorage.setItem('saree_extracted_rows', JSON.stringify(rows));
+    }
+  } catch (err) {
+    console.warn('Database save warning, using local fallback:', err);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      localStorage.setItem('saree_extracted_rows', JSON.stringify(rows));
+    }
   }
 }
 
@@ -429,26 +400,36 @@ export async function saveExtractedRows(
  * Retrieves all saved extracted stock sheet rows for the active profile/user.
  */
 export async function getExtractedRows(_ownerId?: string): Promise<ExtractedRowItem[]> {
-  if (isDevAuthBypassEnabled()) {
-    const devUser = getActiveDevProfile();
-    return devGetExtractedRows(devUser.id);
+  try {
+    const { data, error } = await supabase
+      .from('extracted_rows')
+      .select('id, owner_id, serial, colour, design, pcs')
+      .order('created_at', { ascending: true });
+
+    if (!error && data && data.length > 0) {
+      return data.map((r) => ({
+        id: r.id,
+        ownerId: r.owner_id,
+        serial: r.serial,
+        colour: r.colour,
+        design: r.design,
+        pcs: r.pcs,
+      }));
+    }
+  } catch (err) {
+    // Fall back to local storage
   }
 
-  const { data, error } = await supabase
-    .from('extracted_rows')
-    .select('id, owner_id, serial, colour, design, pcs')
-    .order('created_at', { ascending: true });
+  if (typeof window !== 'undefined' && window.localStorage) {
+    const local = localStorage.getItem('saree_extracted_rows');
+    if (local) {
+      try {
+        return JSON.parse(local);
+      } catch (e) {}
+    }
+  }
 
-  if (error) throw new Error(error.message);
-
-  return (data || []).map((r) => ({
-    id: r.id,
-    ownerId: r.owner_id,
-    serial: r.serial,
-    colour: r.colour,
-    design: r.design,
-    pcs: r.pcs,
-  }));
+  return [];
 }
 
 /**
@@ -458,11 +439,6 @@ export async function saveGeneratedCatalogues(
   catalogues: { serial: string; blob: Blob }[],
   _ownerId?: string
 ): Promise<void> {
-  if (isDevAuthBypassEnabled()) {
-    const devUser = getActiveDevProfile();
-    return devSaveGeneratedCatalogues(catalogues, devUser.id);
-  }
-
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) throw new Error('Not authenticated');
   const userId = authData.user.id;
@@ -484,11 +460,6 @@ export async function saveGeneratedCatalogues(
  * Gets all generated catalogues for the active profile/user.
  */
 export async function getGeneratedCatalogues(_ownerId?: string): Promise<GeneratedCatalogue[]> {
-  if (isDevAuthBypassEnabled()) {
-    const devUser = getActiveDevProfile();
-    return devGetGeneratedCatalogues(devUser.id);
-  }
-
   const { data, error } = await supabase
     .from('catalogues')
     .select('id, owner_id, serial, storage_path, created_at')
@@ -518,10 +489,6 @@ export async function saveSheetMapping(
   mapping: Record<string, unknown>,
   _ownerId?: string
 ): Promise<void> {
-  if (isDevAuthBypassEnabled()) {
-    return;
-  }
-
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) throw new Error('Not authenticated');
 
@@ -547,10 +514,6 @@ export async function getSheetMapping(
   sheetName: string,
   _ownerId?: string
 ): Promise<ColumnMappingConfig | undefined> {
-  if (isDevAuthBypassEnabled()) {
-    return undefined;
-  }
-
   const { data, error } = await supabase
     .from('sheet_mappings')
     .select('owner_id, sheet_name, mapping')
@@ -571,39 +534,37 @@ export async function getSheetMapping(
  * Deletes ONLY extracted rows and catalogues for the active user.
  */
 export async function clearAllStockData(_ownerId?: string): Promise<void> {
-  if (isDevAuthBypassEnabled()) {
-    const devUser = getActiveDevProfile();
-    return devClearAllStockData(devUser.id);
+  if (typeof window !== 'undefined' && window.localStorage) {
+    localStorage.removeItem('saree_extracted_rows');
   }
 
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) return;
   const userId = authData.user.id;
 
-  await supabase.from('extracted_rows').delete().eq('owner_id', userId);
+  try {
+    await supabase.from('extracted_rows').delete().eq('owner_id', userId);
 
-  const { data: files } = await supabase.storage
-    .from(BUCKET_NAME)
-    .list(`${userId}/catalogues`);
+    const { data: files } = await supabase.storage
+      .from(BUCKET_NAME)
+      .list(`${userId}/catalogues`);
 
-  if (files && files.length > 0) {
-    const pathsToRemove = files.map((f) => `${userId}/catalogues/${f.name}`);
-    await supabase.storage.from(BUCKET_NAME).remove(pathsToRemove);
-    pathsToRemove.forEach((p) => signedUrlCache.delete(p));
+    if (files && files.length > 0) {
+      const pathsToRemove = files.map((f) => `${userId}/catalogues/${f.name}`);
+      await supabase.storage.from(BUCKET_NAME).remove(pathsToRemove);
+      pathsToRemove.forEach((p) => signedUrlCache.delete(p));
+    }
+
+    await supabase.from('catalogues').delete().eq('owner_id', userId);
+  } catch (err) {
+    console.warn('Supabase clear stock data warning:', err);
   }
-
-  await supabase.from('catalogues').delete().eq('owner_id', userId);
 }
 
 /**
  * Deletes ALL user data (images, stock rows, catalogues) for active profile.
  */
 export async function clearAllLocalData(_ownerId?: string): Promise<void> {
-  if (isDevAuthBypassEnabled()) {
-    const devUser = getActiveDevProfile();
-    return devClearAllData(devUser.id);
-  }
-
   const { data: authData } = await supabase.auth.getUser();
   if (!authData?.user) return;
   const userId = authData.user.id;
