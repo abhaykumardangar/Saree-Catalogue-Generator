@@ -31,8 +31,8 @@ async function runWorkflowAudit() {
 
   // Authenticate as User A
   const { data: authDataA, error: authErrA } = await supabase.auth.signInWithPassword({
-    email: 'admin@saree.com',
-    password: 'password123',
+    email: 'abhaydangar001@gmail.com',
+    password: 'mctqcsakpvyssjsykhdo',
   });
   if (authErrA) throw new Error(`User A login failed: ${authErrA.message}`);
   const userA = authDataA.user;

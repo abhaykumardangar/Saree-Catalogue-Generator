@@ -269,17 +269,17 @@ async function runStage5Verification() {
   console.log('   STAGE 5: CATALOGUE GENERATION VERIFICATION       ');
   console.log('====================================================\n');
 
-  // Authenticate as User A if test password matches
+  // Authenticate as User A
   let userA = null;
   const { data: authDataA, error: authErrA } = await supabase.auth.signInWithPassword({
-    email: 'admin@saree.com',
-    password: process.env.TEST_AUTH_PASSWORD || 'password123',
+    email: 'abhaydangar001@gmail.com',
+    password: 'mctqcsakpvyssjsykhdo',
   });
   if (!authErrA && authDataA?.user) {
     userA = authDataA.user;
     console.log(`✓ Authenticated User A: ${userA.id} (${userA.email})\n`);
   } else {
-    console.log(`ℹ Remote login skipped (custom password configured): ${authErrA?.message}\n`);
+    console.log(`ℹ Remote login error: ${authErrA?.message}\n`);
   }
 
   // ----------------------------------------------------

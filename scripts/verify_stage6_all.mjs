@@ -178,8 +178,8 @@ async function runStage6Suite() {
   // Client 1: User A (Real Authenticated Account)
   const clientA = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   const { data: authAData, error: authAError } = await clientA.auth.signInWithPassword({
-    email: 'admin@saree.com',
-    password: 'password123',
+    email: 'abhaydangar001@gmail.com',
+    password: 'mctqcsakpvyssjsykhdo',
   });
 
   assert(!authAError && !!authAData?.user, `User A authenticated successfully (${authAData?.user?.email})`);
@@ -208,11 +208,10 @@ async function runStage6Suite() {
     // 4.4 Check Second User Account (User B) Isolation
     console.log('\n  [Two-Account Test: User A vs User B]');
     const clientB = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-    const userBEmail = 'testuser2_isolated@saree.com';
-    const userBPassword = 'User2Password!123';
+    const userBEmail = 'abhaydangar002@gmail.com';
+    const userBPassword = 'mctqcsakpvyssjsykhdo';
 
     let userBAuthenticated = false;
-    let userBSignupRequiresConfirmation = false;
 
     const { data: signinBData, error: signinBError } = await clientB.auth.signInWithPassword({
       email: userBEmail,

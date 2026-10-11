@@ -59,8 +59,8 @@ async function runRlsFixVerification() {
 
   const clientA = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   const { data: authA, error: authErr } = await clientA.auth.signInWithPassword({
-    email: 'admin@saree.com',
-    password: 'password123',
+    email: 'abhaydangar001@gmail.com',
+    password: 'mctqcsakpvyssjsykhdo',
   });
 
   if (authErr || !authA.user) {

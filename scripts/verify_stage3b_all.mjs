@@ -39,8 +39,8 @@ async function runStage3BVerification() {
 
   // Authenticate user
   const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-    email: 'admin@saree.com',
-    password: 'password123',
+    email: 'abhaydangar001@gmail.com',
+    password: 'mctqcsakpvyssjsykhdo',
   });
   if (authError) throw new Error(`Authentication failed: ${authError.message}`);
   const user = authData.user;

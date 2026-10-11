@@ -16,8 +16,8 @@ async function runStage3AVerification() {
 
   // Authenticate as test user
   const { data: auth, error: authErr } = await sb.auth.signInWithPassword({
-    email: 'admin@saree.com',
-    password: 'password123',
+    email: 'abhaydangar001@gmail.com',
+    password: 'mctqcsakpvyssjsykhdo',
   });
 
   if (authErr || !auth?.user) {

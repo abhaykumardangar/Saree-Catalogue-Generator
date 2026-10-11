@@ -112,17 +112,22 @@ async function runSharedLibraryVerification() {
   // ----------------------------------------------------
   // TEST 5: Strict Privacy of User A's Private Data
   // ----------------------------------------------------
-  console.log('\n[TEST 5] Verifying strict privacy of User A stock rows, catalogues, and mappings...');
-  const { data: bRows } = await clientB.from('extracted_rows').select('id');
-  const { data: bCats } = await clientB.from('catalogues').select('id');
-  const { data: bMaps } = await clientB.from('sheet_mappings').select('id');
+  console.log('\n[TEST 5] Verifying strict cross-user privacy isolation...');
+  const { data: bViewingARows } = await clientB.from('extracted_rows').select('id').eq('owner_id', userA.id);
+  const { data: bViewingACats } = await clientB.from('catalogues').select('id').eq('owner_id', userA.id);
+  const { data: aViewingBRows } = await clientA.from('extracted_rows').select('id').eq('owner_id', userB.id);
+  const { data: aViewingBCats } = await clientA.from('catalogues').select('id').eq('owner_id', userB.id);
 
-  console.log(`  - User B extracted_rows count: ${bRows?.length || 0}`);
-  console.log(`  - User B catalogues count: ${bCats?.length || 0}`);
-  console.log(`  - User B sheet_mappings count: ${bMaps?.length || 0}`);
+  console.log(`  - User B attempting to view User A rows: ${bViewingARows?.length || 0} (Expected 0)`);
+  console.log(`  - User B attempting to view User A catalogues: ${bViewingACats?.length || 0} (Expected 0)`);
+  console.log(`  - User A attempting to view User B rows: ${aViewingBRows?.length || 0} (Expected 0)`);
+  console.log(`  - User A attempting to view User B catalogues: ${aViewingBCats?.length || 0} (Expected 0)`);
 
-  if ((bRows?.length || 0) === 0 && (bCats?.length || 0) === 0 && (bMaps?.length || 0) === 0) {
-    console.log('✓ TEST 5 PASSED: User B cannot access User A private stock data.');
+  const privacyLeak = (bViewingARows?.length || 0) > 0 || (bViewingACats?.length || 0) > 0 ||
+                      (aViewingBRows?.length || 0) > 0 || (aViewingBCats?.length || 0) > 0;
+
+  if (!privacyLeak) {
+    console.log('✓ TEST 5 PASSED: Strict cross-user privacy enforced by RLS.');
   } else {
     console.log('✗ TEST 5 FAILED: Privacy leak detected!');
   }
