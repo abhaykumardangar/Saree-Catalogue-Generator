@@ -12,6 +12,7 @@ export interface MatchedColourPhoto {
   colour: string;
   imageUrl: string;
   imageBlob?: Blob;
+  preloadedImage?: HTMLImageElement | null;
   designName?: string | null;
 }
 
@@ -322,10 +323,13 @@ export async function renderCatalogueCardToCanvas(
   // 3. Compute layout boxes for matched colours
   const layout = computeCatalogueLayout(matchedColours.length, matchedColours, width, height);
 
-  // 4. Preload all images in parallel
+  // 4. Preload all images in parallel (reusing preloadedImage if provided)
   const loadedImages = await Promise.all(
     matchedColours.map(async (item) => {
       try {
+        if (item.preloadedImage && item.preloadedImage.complete && item.preloadedImage.naturalWidth > 0) {
+          return { item, img: item.preloadedImage };
+        }
         const img = await loadHtmlImage(item.imageBlob || item.imageUrl);
         return { item, img };
       } catch (err) {
@@ -531,6 +535,14 @@ export async function generateCatalogueJpegBlob(
       quality
     );
   });
+
+  // Explicitly release backing canvas bitmap surfaces from GPU / browser memory
+  canvas.width = 0;
+  canvas.height = 0;
+  if (targetCanvas !== canvas) {
+    targetCanvas.width = 0;
+    targetCanvas.height = 0;
+  }
 
   const arrayBuffer = await rawBlob.arrayBuffer();
   const taggedBytes = injectExifTimestamp(new Uint8Array(arrayBuffer), new Date());

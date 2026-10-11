@@ -43,19 +43,25 @@ function sanitizeFilenameSerial(serial: string): string {
  * Downloads a single catalogue image as JPEG with a safe, valid filename.
  */
 export async function downloadSingleCatalogue(
-  imageUrl: string,
+  imageUrlOrBlob: string | Blob,
   serial: string,
   storagePath?: string
 ): Promise<void> {
   const safeSerial = sanitizeFilenameSerial(serial);
   const filename = `D.No_${safeSerial}.jpg`;
 
-  try {
-    const res = await fetch(imageUrl);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const blob = await res.blob();
-    triggerFileDownload(blob, filename);
+  if (imageUrlOrBlob instanceof Blob) {
+    triggerFileDownload(imageUrlOrBlob, filename);
     return;
+  }
+
+  try {
+    const res = await fetch(imageUrlOrBlob);
+    if (res.ok) {
+      const blob = await res.blob();
+      triggerFileDownload(blob, filename);
+      return;
+    }
   } catch (err) {
     console.warn(`URL fetch failed for serial ${serial}, attempting Supabase storage download:`, err);
   }
@@ -76,7 +82,7 @@ export async function downloadSingleCatalogue(
   }
 
   // Final fallback: trigger URL navigation
-  triggerFileDownload(imageUrl, filename);
+  triggerFileDownload(imageUrlOrBlob, filename);
 }
 
 /**
@@ -116,8 +122,11 @@ export async function downloadAllCataloguesAsZip(
 
     let imageBlob: Blob | null = null;
 
-    // 1. Try fetching from signed imageUrl
-    if (item.imageUrl) {
+    // 0. Use local memory/cached blob directly if available (zero-network instant ZIP)
+    if (item.blob) {
+      imageBlob = item.blob;
+    } else if (item.imageUrl) {
+      // 1. Try fetching from signed imageUrl
       try {
         const res = await fetch(item.imageUrl);
         if (res.ok) {
@@ -167,7 +176,7 @@ export async function downloadAllCataloguesAsZip(
  * Shares a catalogue card using Web Share API with download fallback.
  */
 export async function shareCatalogueImage(
-  imageUrl: string,
+  imageUrlOrBlob: string | Blob,
   serial: string,
   storagePath?: string
 ): Promise<{ shared: boolean; method: 'web_share' | 'download_fallback' }> {
@@ -175,9 +184,16 @@ export async function shareCatalogueImage(
   const filename = `D.No_${safeSerial}.jpg`;
 
   try {
-    const res = await fetch(imageUrl);
-    if (res.ok) {
-      const blob = await res.blob();
+    let blob: Blob | null = imageUrlOrBlob instanceof Blob ? imageUrlOrBlob : null;
+
+    if (!blob && typeof imageUrlOrBlob === 'string') {
+      const res = await fetch(imageUrlOrBlob);
+      if (res.ok) {
+        blob = await res.blob();
+      }
+    }
+
+    if (blob) {
       const file = new File([blob], filename, {
         type: 'image/jpeg',
         lastModified: Date.now(),
@@ -201,6 +217,6 @@ export async function shareCatalogueImage(
   }
 
   // Fallback: trigger download
-  await downloadSingleCatalogue(imageUrl, serial, storagePath);
+  await downloadSingleCatalogue(imageUrlOrBlob, serial, storagePath);
   return { shared: true, method: 'download_fallback' };
 }

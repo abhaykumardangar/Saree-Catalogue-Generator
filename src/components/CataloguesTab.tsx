@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   BookOpen,
   Sparkles,
@@ -14,7 +14,8 @@ import {
   Archive,
   Eye,
   X,
-  Info
+  CloudUpload,
+  RotateCcw
 } from 'lucide-react';
 import {
   GeneratedCatalogue,
@@ -26,6 +27,16 @@ import {
   StoredImage,
   ExtractedRowItem
 } from '../storage';
+import {
+  getLocalCachedCatalogues,
+  saveLocalCachedCatalogues,
+  deleteLocalCachedCatalogue,
+  CachedCatalogueRecord
+} from '../storage/catalogueCache';
+import {
+  preloadUniquePhotos,
+  clearPhotoPreloaderCache
+} from '../utils/photoPreloader';
 import { matchStockRowsWithImages, SerialMatchGroup } from '../utils/matchingUtils';
 import {
   computeCatalogueLayout,
@@ -40,6 +51,16 @@ import {
 
 type ViewMode = 'gallery' | 'review';
 
+interface GenerationProgressState {
+  total: number;
+  current: number;
+  completed: number;
+  failed: number;
+  currentSerial: string;
+  failedSerials: string[];
+  estimatedSecondsRemaining: number | null;
+}
+
 export const CataloguesTab: React.FC = () => {
   const [catalogues, setCatalogues] = useState<GeneratedCatalogue[]>([]);
   const [stockRows, setStockRows] = useState<ExtractedRowItem[]>([]);
@@ -51,9 +72,14 @@ export const CataloguesTab: React.FC = () => {
 
   // Generation flow state
   const [isGenerating, setIsGenerating] = useState(false);
-  const [genProgress, setGenProgress] = useState<{ current: number; total: number; serial: string } | null>(null);
+  const [genProgress, setGenProgress] = useState<GenerationProgressState | null>(null);
+  const [failedSerials, setFailedSerials] = useState<string[]>([]);
   const [includePartial, setIncludePartial] = useState(false);
   const [selectedSerials, setSelectedSerials] = useState<Set<string>>(new Set());
+
+  // Cloud sync state
+  const [isSavingToCloud, setIsSavingToCloud] = useState(false);
+  const [cloudSyncProgress, setCloudSyncProgress] = useState<{ current: number; total: number } | null>(null);
 
   // Modal / Preview state
   const [previewCatalogue, setPreviewCatalogue] = useState<GeneratedCatalogue | null>(null);
@@ -64,6 +90,24 @@ export const CataloguesTab: React.FC = () => {
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
+  // Object URL tracking for clean memory management on mobile
+  const createdObjectUrlsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    return () => {
+      // Revoke all generated object URLs on component unmount
+      createdObjectUrlsRef.current.forEach((url) => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore
+        }
+      });
+      createdObjectUrlsRef.current.clear();
+      clearPhotoPreloaderCache();
+    };
+  }, []);
+
   // Load data on mount
   useEffect(() => {
     loadAllData();
@@ -72,23 +116,49 @@ export const CataloguesTab: React.FC = () => {
   const loadAllData = async () => {
     setLoading(true);
     try {
-      const [cats, rows, imgs] = await Promise.all([
+      const [cloudCats, localCached, rows, imgs] = await Promise.all([
         getGeneratedCatalogues(),
+        getLocalCachedCatalogues(),
         getExtractedRows(),
         listImages(),
       ]);
-      setCatalogues(cats);
+
+      // Map local cached items to GeneratedCatalogue with memory-safe object URLs
+      const localCats: GeneratedCatalogue[] = localCached.map((item) => {
+        const url = URL.createObjectURL(item.blob);
+        createdObjectUrlsRef.current.add(url);
+        return {
+          id: `local_${item.serial}`,
+          serial: item.serial,
+          storage_path: '',
+          imageUrl: url,
+          blob: item.blob,
+          created_at: item.created_at,
+        };
+      });
+
+      // Merge: local cached items take precedence for instant zero-network downloads & sharing,
+      // cloud items provide persistent cross-device history.
+      const serialMap = new Map<string, GeneratedCatalogue>();
+      cloudCats.forEach((c) => serialMap.set(c.serial, c));
+      localCats.forEach((c) => serialMap.set(c.serial, c));
+
+      const merged = Array.from(serialMap.values()).sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      );
+
+      setCatalogues(merged);
       setStockRows(rows);
       setSharedImages(imgs);
     } catch (err) {
       console.error('Failed to load catalogue data:', err);
-      setErrorNotice('Failed to load catalogue records from storage.');
+      setErrorNotice('Failed to load catalogue records.');
     } finally {
       setLoading(false);
     }
   };
 
-  // Compute Stage 4 matching groups across active stock and shared library
+  // Compute matching groups across active stock and shared library
   const matchingSummary = useMemo(() => {
     return matchStockRowsWithImages(stockRows, sharedImages);
   }, [stockRows, sharedImages]);
@@ -127,10 +197,10 @@ export const CataloguesTab: React.FC = () => {
     setSelectedSerials(allEligible);
   }, [generationEligibility.fullMatched.length, generationEligibility.partialMatched.length, includePartial]);
 
-  // Handle generation execution
-  const handleStartGeneration = async () => {
-    if (isGenerating) return; // Prevent duplicate taps
-    const serialsToProcess = Array.from(selectedSerials);
+  // Handle generation execution with small batches, preloading, rolling ETA, and error resilience
+  const handleStartGeneration = async (serialsOverride?: string[]) => {
+    if (isGenerating) return;
+    const serialsToProcess = serialsOverride || Array.from(selectedSerials);
     if (serialsToProcess.length === 0) {
       setErrorNotice('Please select at least one serial number to generate.');
       return;
@@ -140,59 +210,216 @@ export const CataloguesTab: React.FC = () => {
     setErrorNotice(null);
     setSuccessNotice(null);
 
-    const generatedItems: { serial: string; blob: Blob }[] = [];
+    const BATCH_SIZE = 15;
+    const newlyGenerated: GeneratedCatalogue[] = [];
+    const localRecordsToSave: CachedCatalogueRecord[] = [];
+    const currentFailedSerials: string[] = [];
+
+    const startTime = performance.now();
+    let completedCount = 0;
+    let failedCount = 0;
+
+    setGenProgress({
+      total: serialsToProcess.length,
+      current: 0,
+      completed: 0,
+      failed: 0,
+      currentSerial: serialsToProcess[0],
+      failedSerials: [],
+      estimatedSecondsRemaining: null,
+    });
 
     try {
-      for (let i = 0; i < serialsToProcess.length; i++) {
-        const serial = serialsToProcess[i];
-        setGenProgress({ current: i + 1, total: serialsToProcess.length, serial });
+      // Process in mobile-safe small batches (15 at a time)
+      for (let b = 0; b < serialsToProcess.length; b += BATCH_SIZE) {
+        const batchSerials = serialsToProcess.slice(b, b + BATCH_SIZE);
 
-        const group = matchingSummary.groups.find((g) => g.serial === serial);
-        if (!group) continue;
+        // 1. Gather all required photo URLs in this batch for in-memory preloading
+        const urlsInBatch: string[] = [];
+        batchSerials.forEach((serial) => {
+          const group = matchingSummary.groups.find((g) => g.serial === serial);
+          if (group) {
+            group.items
+              .filter((item) => item.isMatched && item.matchedImage)
+              .forEach((item) => {
+                const url = item.matchedImage!.imageUrl || item.matchedImage!.thumbnailUrl || '';
+                if (url) urlsInBatch.push(url);
+              });
+          }
+        });
 
-        // Collect matched colour items only
-        const matchedItems = group.items.filter((item) => item.isMatched && item.matchedImage);
-        if (matchedItems.length === 0) continue;
+        // 2. Preload unique photos with concurrency limit (max 3) & retry logic
+        const { loadedMap } = await preloadUniquePhotos(urlsInBatch, 3);
 
-        const matchedPhotos: MatchedColourPhoto[] = matchedItems.map((item) => ({
-          colour: item.colour,
-          imageUrl: item.matchedImage!.imageUrl || item.matchedImage!.thumbnailUrl || '',
-          designName: item.design || item.matchedImage!.design_name,
-        }));
+        // 3. Render each catalogue in the batch
+        for (let i = 0; i < batchSerials.length; i++) {
+          const serial = batchSerials[i];
+          const overallIndex = b + i + 1;
 
-        // Render catalogue card onto Canvas & export JPEG
-        const jpegBlob = await generateCatalogueJpegBlob(
-          serial,
-          group.designName,
-          matchedPhotos
+          // Rolling duration and ETA calculation
+          const elapsed = performance.now() - startTime;
+          const itemsProcessed = completedCount + failedCount;
+          const etaSeconds =
+            itemsProcessed >= 2
+              ? Math.max(1, Math.round(((elapsed / itemsProcessed) * (serialsToProcess.length - itemsProcessed)) / 1000))
+              : null;
+
+          setGenProgress({
+            total: serialsToProcess.length,
+            current: overallIndex,
+            completed: completedCount,
+            failed: failedCount,
+            currentSerial: serial,
+            failedSerials: [...currentFailedSerials],
+            estimatedSecondsRemaining: etaSeconds,
+          });
+
+          const group = matchingSummary.groups.find((g) => g.serial === serial);
+          if (!group) {
+            currentFailedSerials.push(serial);
+            failedCount++;
+            continue;
+          }
+
+          const matchedItems = group.items.filter((item) => item.isMatched && item.matchedImage);
+          if (matchedItems.length === 0) {
+            currentFailedSerials.push(serial);
+            failedCount++;
+            continue;
+          }
+
+          try {
+            const matchedPhotos: MatchedColourPhoto[] = matchedItems.map((item) => {
+              const url = item.matchedImage!.imageUrl || item.matchedImage!.thumbnailUrl || '';
+              return {
+                colour: item.colour,
+                imageUrl: url,
+                preloadedImage: loadedMap.get(url) || null,
+                designName: item.design || item.matchedImage!.design_name,
+              };
+            });
+
+            // Render catalogue card onto Canvas & export JPEG with valid EXIF
+            const jpegBlob = await generateCatalogueJpegBlob(
+              serial,
+              group.designName,
+              matchedPhotos
+            );
+
+            const objectUrl = URL.createObjectURL(jpegBlob);
+            createdObjectUrlsRef.current.add(objectUrl);
+
+            const newCat: GeneratedCatalogue = {
+              id: `local_${serial}_${Date.now()}`,
+              serial,
+              storage_path: '',
+              imageUrl: objectUrl,
+              blob: jpegBlob,
+              created_at: new Date().toISOString(),
+            };
+
+            newlyGenerated.push(newCat);
+            localRecordsToSave.push({
+              serial,
+              blob: jpegBlob,
+              designName: group.designName,
+              created_at: newCat.created_at,
+              syncedToCloud: false,
+            });
+
+            completedCount++;
+          } catch (itemErr) {
+            console.warn(`Error generating catalogue for serial ${serial}:`, itemErr);
+            currentFailedSerials.push(serial);
+            failedCount++;
+          }
+
+          // Adaptive yield to browser event loop (16ms) to keep mobile UI responsive and collect garbage
+          await new Promise((r) => setTimeout(r, 16));
+        }
+
+        // Persist completed batch into IndexedDB
+        if (localRecordsToSave.length > 0) {
+          await saveLocalCachedCatalogues(localRecordsToSave);
+        }
+      }
+
+      // Merge newly generated items with existing state
+      setCatalogues((prev) => {
+        const map = new Map<string, GeneratedCatalogue>();
+        prev.forEach((c) => map.set(c.serial, c));
+        newlyGenerated.forEach((c) => map.set(c.serial, c));
+        return Array.from(map.values()).sort(
+          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
         );
+      });
 
-        generatedItems.push({ serial, blob: jpegBlob });
+      setFailedSerials(currentFailedSerials);
+
+      if (currentFailedSerials.length === 0) {
+        setSuccessNotice(`Successfully generated ${completedCount} catalogue cards in browser memory!`);
+        setViewMode('gallery');
+      } else {
+        setErrorNotice(
+          `Generated ${completedCount} catalogues successfully. ${currentFailedSerials.length} serials failed due to image errors.`
+        );
       }
-
-      // Save to Supabase storage & database (upserts/replaces previous records for each serial)
-      if (generatedItems.length > 0) {
-        await saveGeneratedCatalogues(generatedItems);
-      }
-
-      // Reload updated catalogue records
-      const updatedCats = await getGeneratedCatalogues();
-      setCatalogues(updatedCats);
-
-      setSuccessNotice(`Successfully generated ${generatedItems.length} catalogue cards!`);
-      setViewMode('gallery');
     } catch (err) {
       console.error('Catalogue generation error:', err);
       setErrorNotice(err instanceof Error ? err.message : 'Catalogue generation encountered an error.');
     } finally {
       setIsGenerating(false);
       setGenProgress(null);
+      clearPhotoPreloaderCache();
+    }
+  };
+
+  // Explicit Save to Cloud (Supabase Storage & Database) for users who want remote backup
+  const handleSaveToCloud = async () => {
+    if (isSavingToCloud || catalogues.length === 0) return;
+    setIsSavingToCloud(true);
+    setErrorNotice(null);
+    setSuccessNotice(null);
+
+    const itemsToUpload = catalogues.filter((c) => c.blob);
+    if (itemsToUpload.length === 0) {
+      setSuccessNotice('All current catalogues are already backed up to Supabase Cloud!');
+      setIsSavingToCloud(false);
+      return;
+    }
+
+    try {
+      setCloudSyncProgress({ current: 0, total: itemsToUpload.length });
+      const uploadList = itemsToUpload.map((c) => ({ serial: c.serial, blob: c.blob! }));
+
+      await saveGeneratedCatalogues(uploadList);
+
+      setSuccessNotice(`Successfully backed up ${itemsToUpload.length} catalogues to Supabase Cloud!`);
+
+      // Reload cloud references
+      const updatedCloud = await getGeneratedCatalogues();
+      setCatalogues((prev) => {
+        const map = new Map<string, GeneratedCatalogue>();
+        prev.forEach((c) => map.set(c.serial, c));
+        updatedCloud.forEach((c) => {
+          const existing = map.get(c.serial);
+          map.set(c.serial, { ...c, blob: existing?.blob });
+        });
+        return Array.from(map.values());
+      });
+    } catch (err) {
+      console.error('Failed to save catalogues to cloud:', err);
+      setErrorNotice(err instanceof Error ? err.message : 'Failed to save catalogues to Supabase Cloud.');
+    } finally {
+      setIsSavingToCloud(false);
+      setCloudSyncProgress(null);
     }
   };
 
   // Delete catalogue
   const handleDelete = async (serial: string) => {
     try {
+      await deleteLocalCachedCatalogue(serial);
       await deleteGeneratedCatalogue(serial);
       setCatalogues((prev) => prev.filter((c) => c.serial !== serial));
       if (previewCatalogue?.serial === serial) {
@@ -223,6 +450,11 @@ export const CataloguesTab: React.FC = () => {
       setZipProgress(null);
     }
   };
+
+  // Count un-synced local catalogues
+  const unsyncedCount = useMemo(() => {
+    return catalogues.filter((c) => c.blob && !c.storage_path).length;
+  }, [catalogues]);
 
   // Filter catalogues by search query
   const filteredCatalogues = useMemo(() => {
@@ -258,6 +490,16 @@ export const CataloguesTab: React.FC = () => {
         </div>
       )}
 
+      {/* Cloud Sync Progress Banner */}
+      {isSavingToCloud && cloudSyncProgress && (
+        <div className="mb-4 p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 text-xs flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <RefreshCw className="w-4 h-4 animate-spin text-indigo-400 flex-shrink-0" />
+            <span>Backing up to Supabase Cloud: {cloudSyncProgress.current} of {cloudSyncProgress.total}...</span>
+          </div>
+        </div>
+      )}
+
       {/* ========================================================================= */}
       {/* VIEW MODE 1: GALLERY & COMPOSITE CATALOGUES DASHBOARD                     */}
       {/* ========================================================================= */}
@@ -273,6 +515,22 @@ export const CataloguesTab: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2">
+              {unsyncedCount > 0 && (
+                <button
+                  onClick={handleSaveToCloud}
+                  disabled={isSavingToCloud}
+                  className="py-2 px-2.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-sky-400 text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50"
+                  title="Backup generated catalogues to Supabase Cloud"
+                >
+                  {isSavingToCloud ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CloudUpload className="w-3.5 h-3.5 text-sky-400" />
+                  )}
+                  <span>Cloud ({unsyncedCount})</span>
+                </button>
+              )}
+
               {catalogues.length > 0 && (
                 <button
                   onClick={handleDownloadAllZip}
@@ -343,7 +601,7 @@ export const CataloguesTab: React.FC = () => {
               <div className="space-y-1">
                 <h3 className="text-sm font-bold text-white">No catalogues generated yet</h3>
                 <p className="text-xs text-neutral-400 max-w-[270px] leading-relaxed">
-                  Generate composite catalogue cards from your matched saree stock photos.
+                  Generate composite catalogue cards from your matched saree stock photos in browser memory.
                 </p>
               </div>
 
@@ -415,7 +673,7 @@ export const CataloguesTab: React.FC = () => {
                       </button>
 
                       <button
-                        onClick={() => cat.imageUrl && downloadSingleCatalogue(cat.imageUrl, cat.serial, cat.storage_path)}
+                        onClick={() => downloadSingleCatalogue(cat.blob || cat.imageUrl || '', cat.serial, cat.storage_path)}
                         className="py-1 px-1 rounded-lg bg-neutral-950 hover:bg-neutral-800 text-neutral-300 text-[10px] font-semibold flex items-center justify-center gap-1 transition-all"
                         title="Download JPEG"
                       >
@@ -424,7 +682,7 @@ export const CataloguesTab: React.FC = () => {
                       </button>
 
                       <button
-                        onClick={() => cat.imageUrl && shareCatalogueImage(cat.imageUrl, cat.serial, cat.storage_path)}
+                        onClick={() => shareCatalogueImage(cat.blob || cat.imageUrl || '', cat.serial, cat.storage_path)}
                         className="py-1 px-1 rounded-lg bg-neutral-950 hover:bg-neutral-800 text-neutral-300 text-[10px] font-semibold flex items-center justify-center gap-1 transition-all"
                         title="Share Image"
                       >
@@ -461,24 +719,54 @@ export const CataloguesTab: React.FC = () => {
             </span>
           </div>
 
-          {/* Progress Banner while generating */}
+          {/* Progress Banner while generating with rolling ETA and counts */}
           {isGenerating && genProgress && (
-            <div className="p-4 rounded-2xl bg-indigo-950/60 border border-indigo-500/40 text-center space-y-2">
-              <div className="flex items-center justify-center gap-2 text-white font-bold text-sm">
-                <RefreshCw className="w-4 h-4 animate-spin text-indigo-400" />
-                <span>
-                  Generating {genProgress.current} of {genProgress.total} (D.No:- {genProgress.serial})
-                </span>
+            <div className="p-4 rounded-2xl bg-indigo-950/60 border border-indigo-500/40 space-y-2">
+              <div className="flex items-center justify-between text-white font-bold text-xs">
+                <div className="flex items-center gap-2">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-400" />
+                  <span>
+                    Generating {genProgress.current} of {genProgress.total} (D.No:- {genProgress.currentSerial})
+                  </span>
+                </div>
+                {genProgress.estimatedSecondsRemaining !== null && (
+                  <span className="text-[11px] text-indigo-300 font-mono font-medium">
+                    ~{genProgress.estimatedSecondsRemaining}s left
+                  </span>
+                )}
               </div>
+
               <div className="w-full bg-neutral-800 h-2 rounded-full overflow-hidden">
                 <div
                   className="bg-indigo-500 h-full transition-all duration-300"
                   style={{ width: `${(genProgress.current / genProgress.total) * 100}%` }}
                 />
               </div>
-              <p className="text-[10px] text-neutral-400">
-                Rendering original photos on Canvas (max 2000px) & saving to Supabase...
-              </p>
+
+              <div className="flex items-center justify-between text-[10px] text-neutral-400 pt-0.5">
+                <span>
+                  ✓ {genProgress.completed} ready
+                  {genProgress.failed > 0 && ` • ⚠️ ${genProgress.failed} failed`}
+                </span>
+                <span>Rendering in browser memory (zero cloud delay)</span>
+              </div>
+            </div>
+          )}
+
+          {/* Retry Banner if any items failed */}
+          {!isGenerating && failedSerials.length > 0 && (
+            <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-xs flex items-center justify-between">
+              <div className="flex items-center gap-2 text-rose-300">
+                <AlertTriangle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+                <span>{failedSerials.length} catalogues failed due to image load errors.</span>
+              </div>
+              <button
+                onClick={() => handleStartGeneration(failedSerials)}
+                className="py-1 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold flex items-center gap-1 active:scale-95 transition-all shadow-md shadow-rose-600/30"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Retry ({failedSerials.length})</span>
+              </button>
             </div>
           )}
 
@@ -583,10 +871,10 @@ export const CataloguesTab: React.FC = () => {
                           return next;
                         });
                       }}
-                      className={`p-3 rounded-2xl border transition-all cursor-pointer ${
+                      className={`p-3 rounded-2xl border transition-all cursor-pointer flex flex-col space-y-2 ${
                         isSelected
                           ? 'bg-neutral-900 border-indigo-500/60 shadow-md'
-                          : 'bg-neutral-950/60 border-neutral-800 opacity-60'
+                          : 'bg-neutral-950 border-neutral-800/80 hover:border-neutral-700 opacity-60'
                       }`}
                     >
                       <div className="flex items-center justify-between">
@@ -602,45 +890,40 @@ export const CataloguesTab: React.FC = () => {
                           </span>
                           {group.designName && (
                             <span className="text-[10px] text-neutral-400 font-medium">
-                              • {group.designName}
+                              ({group.designName})
                             </span>
                           )}
                         </div>
 
                         <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                            isPartial
-                              ? 'bg-amber-500/10 text-amber-300 border border-amber-500/20'
-                              : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            !isPartial
+                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                              : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                           }`}
                         >
-                          {group.matchedCount} of {group.items.length} Matched
+                          {group.matchedCount} of {group.items.length} Colours
                         </span>
                       </div>
 
-                      {/* Layout info pill */}
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <span className="text-[10px] px-2 py-0.5 rounded-lg bg-neutral-800 text-neutral-300 font-medium">
+                      {/* Layout indicator badge */}
+                      <div className="flex items-center justify-between text-[11px] text-neutral-400 pl-6">
+                        <span className="font-medium text-neutral-300">
                           Layout: {layoutInfo.description}
                         </span>
-
                         {isOverFour && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-lg bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 flex items-center gap-1">
-                            <Info className="w-3 h-3" />
-                            <span>{group.matchedCount} colours full-grid</span>
+                          <span className="text-[9px] text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded font-medium">
+                            Multi-Grid
                           </span>
                         )}
                       </div>
 
-                      {/* Missing colours warning if partial */}
-                      {isPartial && missingItems.length > 0 && (
-                        <div className="mt-2 text-[10px] text-amber-300/90 flex items-start gap-1">
-                          <AlertTriangle className="w-3 h-3 flex-shrink-0 mt-0.5 text-amber-400" />
+                      {/* Warning notice for missing colours */}
+                      {missingItems.length > 0 && (
+                        <div className="pl-6 pt-1 text-[10px] text-amber-400/90 flex items-center gap-1 font-medium">
+                          <AlertTriangle className="w-3 h-3 flex-shrink-0" />
                           <span>
-                            Missing images for:{' '}
-                            <strong className="text-white">
-                              {missingItems.map((m) => m.colour).join(', ')}
-                            </strong>
+                            Missing photos for: {missingItems.map((m) => m.colour).join(', ')}
                           </span>
                         </div>
                       )}
@@ -650,12 +933,12 @@ export const CataloguesTab: React.FC = () => {
             </div>
           </div>
 
-          {/* Bottom Generation CTA */}
+          {/* Fixed bottom action button */}
           <div className="pt-2">
             <button
-              onClick={handleStartGeneration}
+              onClick={() => handleStartGeneration()}
               disabled={isGenerating || selectedSerials.size === 0}
-              className="w-full py-3.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white text-xs font-bold flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 transition-all disabled:opacity-50"
+              className="w-full h-11 rounded-2xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 transition-all disabled:opacity-50"
             >
               {isGenerating ? (
                 <>
@@ -688,9 +971,8 @@ export const CataloguesTab: React.FC = () => {
             <div className="flex items-center gap-2">
               <button
                 onClick={() =>
-                  previewCatalogue.imageUrl &&
                   downloadSingleCatalogue(
-                    previewCatalogue.imageUrl,
+                    previewCatalogue.blob || previewCatalogue.imageUrl || '',
                     previewCatalogue.serial,
                     previewCatalogue.storage_path
                   )
@@ -703,9 +985,8 @@ export const CataloguesTab: React.FC = () => {
 
               <button
                 onClick={() =>
-                  previewCatalogue.imageUrl &&
                   shareCatalogueImage(
-                    previewCatalogue.imageUrl,
+                    previewCatalogue.blob || previewCatalogue.imageUrl || '',
                     previewCatalogue.serial,
                     previewCatalogue.storage_path
                   )

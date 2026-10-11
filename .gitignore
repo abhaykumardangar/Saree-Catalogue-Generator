@@ -6,3 +6,4 @@ dist
 catalogue.db
 .DS_Store
 test_assets
+benchmarks
