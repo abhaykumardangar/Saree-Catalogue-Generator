@@ -1,32 +1,42 @@
 /**
- * Photo Preloader & In-Memory Cache Manager
+ * Photo Preloader & Device Cache Integration
  * 
- * - Reuses already downloaded source photos across all catalogue cards.
- * - Enforces controlled concurrency (default max 3) to prevent overloading mobile radio & sockets.
- * - Implements automatic retry with exponential backoff for flaky cellular connections.
- * - Deduplicates simultaneous requests for the exact same image URL.
+ * - Keys and caches source photos on device by storage_path, not signed URL.
+ * - Enforces controlled concurrency (default max 3, up to 4) to protect mobile resources.
+ * - Deduplicates simultaneous requests for the same photo.
+ * - Releases memory and object URLs cleanly.
  */
 
-// In-memory cache of loaded HTMLImageElements keyed by source URL or storage path
+import { fetchAndCachePhoto, getCachedPhotoBlob } from '../storage/photoCache';
+
+export interface PreloadPhotoTarget {
+  storagePath?: string;
+  url: string;
+}
+
+// In-memory cache of loaded HTMLImageElements
 const imageElementCache = new Map<string, HTMLImageElement>();
-// In-flight download promises to avoid duplicate simultaneous fetches for the same URL
+const createdObjectUrls = new Set<string>();
 const inFlightRequests = new Map<string, Promise<HTMLImageElement>>();
 
 /**
- * Loads an HTMLImageElement from a URL with retry logic and timeout.
+ * Loads an HTMLImageElement using device cache (by storage_path) and network fallback.
  */
-export async function fetchImageWithRetry(
-  url: string,
+export async function fetchImageWithDeviceCache(
+  target: PreloadPhotoTarget | string,
   maxRetries = 2,
-  timeoutMs = 9000
+  timeoutMs = 12000
 ): Promise<HTMLImageElement> {
-  const cached = imageElementCache.get(url);
+  const storagePath = typeof target === 'string' ? '' : target.storagePath || '';
+  const url = typeof target === 'string' ? target : target.url;
+  const cacheKey = storagePath || url;
+
+  const cached = imageElementCache.get(cacheKey);
   if (cached && cached.complete && cached.naturalWidth > 0) {
     return cached;
   }
 
-  // Deduplicate in-flight requests
-  const existingPromise = inFlightRequests.get(url);
+  const existingPromise = inFlightRequests.get(cacheKey);
   if (existingPromise) {
     return existingPromise;
   }
@@ -37,9 +47,20 @@ export async function fetchImageWithRetry(
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
         if (attempt > 0) {
-          // Exponential backoff: 300ms, 600ms
           await new Promise((resolve) => setTimeout(resolve, 300 * Math.pow(2, attempt - 1)));
         }
+
+        let blob: Blob | null = null;
+        if (storagePath) {
+          blob = await getCachedPhotoBlob(storagePath);
+        }
+
+        if (!blob) {
+          blob = await fetchAndCachePhoto(storagePath, url);
+        }
+
+        const objectUrl = URL.createObjectURL(blob);
+        createdObjectUrls.add(objectUrl);
 
         const img = await new Promise<HTMLImageElement>((resolve, reject) => {
           const image = new Image();
@@ -47,7 +68,9 @@ export async function fetchImageWithRetry(
 
           const timer = setTimeout(() => {
             image.src = '';
-            reject(new Error(`Timeout loading photo after ${timeoutMs}ms: ${url.slice(0, 50)}...`));
+            URL.revokeObjectURL(objectUrl);
+            createdObjectUrls.delete(objectUrl);
+            reject(new Error(`Timeout loading photo after ${timeoutMs}ms`));
           }, timeoutMs);
 
           image.onload = () => {
@@ -57,14 +80,18 @@ export async function fetchImageWithRetry(
 
           image.onerror = () => {
             clearTimeout(timer);
-            reject(new Error(`Network error loading photo: ${url.slice(0, 50)}...`));
+            URL.revokeObjectURL(objectUrl);
+            createdObjectUrls.delete(objectUrl);
+            reject(new Error(`Network/decode error loading photo`));
           };
 
-          image.src = url;
+          image.src = objectUrl;
         });
 
-        // Store in cache
-        imageElementCache.set(url, img);
+        imageElementCache.set(cacheKey, img);
+        if (url && url !== cacheKey) {
+          imageElementCache.set(url, img);
+        }
         return img;
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
@@ -74,18 +101,17 @@ export async function fetchImageWithRetry(
     throw lastError || new Error(`Failed to load image after ${maxRetries + 1} attempts`);
   })();
 
-  inFlightRequests.set(url, loadPromise);
+  inFlightRequests.set(cacheKey, loadPromise);
 
   try {
-    const result = await loadPromise;
-    return result;
+    return await loadPromise;
   } finally {
-    inFlightRequests.delete(url);
+    inFlightRequests.delete(cacheKey);
   }
 }
 
 /**
- * Executes an array of async tasks with concurrency limit (p-limit pattern).
+ * Concurrency limiter (p-limit pattern, default limit 3, max 4).
  */
 export async function runWithConcurrencyLimit<T, R>(
   items: T[],
@@ -107,47 +133,75 @@ export async function runWithConcurrencyLimit<T, R>(
 }
 
 /**
- * Preloads unique image URLs required for a batch of catalogue items.
+ * Preloads unique photos required for catalogue generation using device cache by storage path.
  */
 export async function preloadUniquePhotos(
-  urls: string[],
+  targets: (PreloadPhotoTarget | string)[],
   maxConcurrency = 3,
   onProgress?: (loaded: number, total: number) => void
-): Promise<{ loadedMap: Map<string, HTMLImageElement>; failedUrls: string[] }> {
-  const uniqueUrls = Array.from(new Set(urls.filter(Boolean)));
+): Promise<{ loadedMap: Map<string, HTMLImageElement>; failedKeys: string[] }> {
+  // Normalize & deduplicate targets
+  const uniqueTargetsMap = new Map<string, PreloadPhotoTarget>();
+  for (const t of targets) {
+    if (!t) continue;
+    const target: PreloadPhotoTarget = typeof t === 'string' ? { url: t } : t;
+    const key = target.storagePath || target.url;
+    if (key && !uniqueTargetsMap.has(key)) {
+      uniqueTargetsMap.set(key, target);
+    }
+  }
+
+  const uniqueTargets = Array.from(uniqueTargetsMap.values());
   const loadedMap = new Map<string, HTMLImageElement>();
-  const failedUrls: string[] = [];
+  const failedKeys: string[] = [];
 
   let loadedCount = 0;
-  const total = uniqueUrls.length;
+  const total = uniqueTargets.length;
 
-  await runWithConcurrencyLimit(uniqueUrls, maxConcurrency, async (url) => {
+  await runWithConcurrencyLimit(uniqueTargets, Math.min(4, maxConcurrency), async (target) => {
+    const key = target.storagePath || target.url;
     try {
-      const img = await fetchImageWithRetry(url);
-      loadedMap.set(url, img);
+      const img = await fetchImageWithDeviceCache(target);
+      loadedMap.set(key, img);
+      if (target.url) loadedMap.set(target.url, img);
+      if (target.storagePath) loadedMap.set(target.storagePath, img);
     } catch (err) {
-      console.warn('Preload failed for photo URL:', url.slice(0, 60), err);
-      failedUrls.push(url);
+      console.warn('Preload failed for photo:', key.slice(0, 50), err);
+      failedKeys.push(key);
     } finally {
       loadedCount++;
       if (onProgress) onProgress(loadedCount, total);
     }
   });
 
-  return { loadedMap, failedUrls };
+  return { loadedMap, failedKeys };
 }
 
 /**
- * Gets a preloaded image element from cache if available.
+ * Gets a preloaded image element from cache.
  */
-export function getCachedImageElement(url: string): HTMLImageElement | undefined {
-  return imageElementCache.get(url);
+export function getCachedImageElement(key: string): HTMLImageElement | undefined {
+  return imageElementCache.get(key);
 }
 
 /**
- * Releases cached image elements from memory.
+ * Releases cached image elements and object URLs from memory.
  */
 export function clearPhotoPreloaderCache(): void {
+  // Release image references
+  imageElementCache.forEach((img) => {
+    try {
+      img.src = '';
+    } catch {}
+  });
   imageElementCache.clear();
   inFlightRequests.clear();
+
+  // Revoke created object URLs
+  createdObjectUrls.forEach((url) => {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {}
+  });
+  createdObjectUrls.clear();
 }

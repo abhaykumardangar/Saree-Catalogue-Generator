@@ -234,22 +234,23 @@ export const CataloguesTab: React.FC = () => {
       for (let b = 0; b < serialsToProcess.length; b += BATCH_SIZE) {
         const batchSerials = serialsToProcess.slice(b, b + BATCH_SIZE);
 
-        // 1. Gather all required photo URLs in this batch for in-memory preloading
-        const urlsInBatch: string[] = [];
+        // 1. Gather all required photo targets in this batch for device caching & preloading
+        const targetsInBatch: { storagePath: string; url: string }[] = [];
         batchSerials.forEach((serial) => {
           const group = matchingSummary.groups.find((g) => g.serial === serial);
           if (group) {
             group.items
               .filter((item) => item.isMatched && item.matchedImage)
               .forEach((item) => {
+                const storagePath = item.matchedImage!.storage_path;
                 const url = item.matchedImage!.imageUrl || item.matchedImage!.thumbnailUrl || '';
-                if (url) urlsInBatch.push(url);
+                if (url || storagePath) targetsInBatch.push({ storagePath, url });
               });
           }
         });
 
-        // 2. Preload unique photos with concurrency limit (max 3) & retry logic
-        const { loadedMap } = await preloadUniquePhotos(urlsInBatch, 3);
+        // 2. Preload unique photos with concurrency limit (max 3) using device cache by storage path
+        const { loadedMap } = await preloadUniquePhotos(targetsInBatch, 3);
 
         // 3. Render each catalogue in the batch
         for (let i = 0; i < batchSerials.length; i++) {
@@ -291,10 +292,12 @@ export const CataloguesTab: React.FC = () => {
           try {
             const matchedPhotos: MatchedColourPhoto[] = matchedItems.map((item) => {
               const url = item.matchedImage!.imageUrl || item.matchedImage!.thumbnailUrl || '';
+              const storagePath = item.matchedImage!.storage_path;
+              const preloaded = (storagePath ? loadedMap.get(storagePath) : undefined) || loadedMap.get(url) || null;
               return {
                 colour: item.colour,
                 imageUrl: url,
-                preloadedImage: loadedMap.get(url) || null,
+                preloadedImage: preloaded,
                 designName: item.design || item.matchedImage!.design_name,
               };
             });

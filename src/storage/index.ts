@@ -624,8 +624,38 @@ export async function getSheetMapping(
 }
 
 /**
+ * Cleans up abandoned temporary stock upload files from storage for a user.
+ */
+export async function cleanupStorageTempFiles(userIdParam?: string): Promise<{ deletedCount: number; paths: string[] }> {
+  try {
+    let userId = userIdParam;
+    if (!userId) {
+      const { data } = await supabase.auth.getUser();
+      userId = data?.user?.id;
+    }
+    if (!userId) return { deletedCount: 0, paths: [] };
+
+    const prefixes = [`${userId}/temp`, `${userId}/stock_uploads`, `${userId}/uploads`];
+    const deletedPaths: string[] = [];
+
+    for (const prefix of prefixes) {
+      const { data: files } = await supabase.storage.from(BUCKET_NAME).list(prefix);
+      if (files && files.length > 0) {
+        const paths = files.map((f) => `${prefix}/${f.name}`);
+        await supabase.storage.from(BUCKET_NAME).remove(paths);
+        deletedPaths.push(...paths);
+      }
+    }
+    return { deletedCount: deletedPaths.length, paths: deletedPaths };
+  } catch (err) {
+    console.warn('[Storage] Temporary file cleanup notice:', err);
+    return { deletedCount: 0, paths: [] };
+  }
+}
+
+/**
  * RULE: NEW STOCK FILE REPLACES THE OLD ONE
- * Deletes ONLY extracted rows and catalogues for the active user.
+ * Deletes ONLY extracted rows, temporary stock files and catalogues for the active user.
  */
 export async function clearAllStockData(_ownerId?: string): Promise<void> {
   if (typeof window !== 'undefined' && window.localStorage) {
@@ -638,6 +668,9 @@ export async function clearAllStockData(_ownerId?: string): Promise<void> {
 
   try {
     await supabase.from('extracted_rows').delete().eq('owner_id', userId);
+
+    // Clean up temporary stock files if any
+    await cleanupStorageTempFiles(userId);
 
     const { data: files } = await supabase.storage
       .from(BUCKET_NAME)
@@ -674,6 +707,8 @@ export async function clearAllLocalData(_ownerId?: string): Promise<void> {
       await supabase.storage.from(BUCKET_NAME).remove(pathsToRemove);
       pathsToRemove.forEach((p) => signedUrlCache.delete(p));
     }
+
+    await cleanupStorageTempFiles(userId);
   } catch (err) {
     console.warn('Storage cleanup warning:', err);
   }
