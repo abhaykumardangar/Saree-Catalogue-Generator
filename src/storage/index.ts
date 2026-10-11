@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { deleteUserCachedCatalogues } from './catalogueCache';
 
 export interface StoredImage {
   id: string;
@@ -683,6 +684,9 @@ export async function clearAllStockData(_ownerId?: string): Promise<void> {
     }
 
     await supabase.from('catalogues').delete().eq('owner_id', userId);
+
+    // Delete user's cached catalogue blobs from IndexedDB when stock sheet is replaced
+    await deleteUserCachedCatalogues(userId);
   } catch (err) {
     console.warn('Supabase clear stock data warning:', err);
   }
@@ -716,5 +720,6 @@ export async function clearAllLocalData(_ownerId?: string): Promise<void> {
   await supabase.from('extracted_rows').delete().eq('owner_id', userId);
   await supabase.from('catalogues').delete().eq('owner_id', userId);
   await supabase.from('sheet_mappings').delete().eq('owner_id', userId);
+  await deleteUserCachedCatalogues(userId);
   // NOTE: Shared images are NOT deleted when a user clears their stock sheet/catalogues.
 }

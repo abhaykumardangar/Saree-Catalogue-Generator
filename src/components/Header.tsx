@@ -1,7 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
-import { Settings, Trash2, X, Check, LogOut, User } from 'lucide-react';
+import { Settings, Trash2, X, Check, LogOut, User, HardDrive, ShieldCheck } from 'lucide-react';
 import { clearAllLocalData } from '../storage';
+import {
+  clearLocalCachedCatalogues,
+  getLocalStorageEstimate,
+  requestPersistentStorage,
+} from '../storage/catalogueCache';
 
 interface HeaderProps {
   userEmail?: string | null;
@@ -15,8 +20,49 @@ export const Header: React.FC<HeaderProps> = ({ userEmail, onDataCleared }) => {
   const [clearedNotice, setClearedNotice] = useState(false);
   const [confirmStep, setConfirmStep] = useState(0);
 
+  // Storage estimation state
+  const [storageStats, setStorageStats] = useState<{
+    formattedUsage: string;
+    formattedQuota: string;
+    percentUsed: number;
+    isPersistent: boolean;
+  } | null>(null);
+  const [clearingImages, setClearingImages] = useState(false);
+  const [clearedImagesNotice, setClearedImagesNotice] = useState(false);
+
+  const loadStorageStats = async () => {
+    const stats = await getLocalStorageEstimate();
+    setStorageStats(stats);
+  };
+
+  useEffect(() => {
+    if (showSettings) {
+      loadStorageStats();
+    }
+  }, [showSettings]);
+
   const handleLogout = async () => {
     await supabase.auth.signOut();
+  };
+
+  const handleClearGeneratedImages = async () => {
+    setClearingImages(true);
+    try {
+      await clearLocalCachedCatalogues();
+      setClearedImagesNotice(true);
+      await loadStorageStats();
+      if (onDataCleared) onDataCleared();
+      setTimeout(() => setClearedImagesNotice(false), 2000);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to clear generated images');
+    } finally {
+      setClearingImages(false);
+    }
+  };
+
+  const handleRequestPersistence = async () => {
+    await requestPersistentStorage();
+    await loadStorageStats();
   };
 
   const handleFinalClear = async () => {
@@ -107,6 +153,61 @@ export const Header: React.FC<HeaderProps> = ({ userEmail, onDataCleared }) => {
                   <span>Logout</span>
                 </button>
               </div>
+            </div>
+
+            {/* Device Storage & Cache Management */}
+            <div className="p-3.5 bg-neutral-950/80 rounded-2xl border border-neutral-800/80 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <HardDrive className="w-4 h-4 text-indigo-400" />
+                  <span className="text-xs font-semibold text-neutral-200">
+                    Device Storage
+                  </span>
+                </div>
+                {storageStats && (
+                  <span className="text-[10px] text-neutral-400">
+                    {storageStats.formattedUsage} used
+                  </span>
+                )}
+              </div>
+
+              {storageStats && (
+                <div className="space-y-1 text-[11px] text-neutral-400">
+                  <div className="flex justify-between items-center text-[10px]">
+                    <span>Quota: ~{storageStats.formattedQuota}</span>
+                    <span className="flex items-center gap-1 text-neutral-300">
+                      <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                      {storageStats.isPersistent ? 'Persistent' : 'Standard'}
+                    </span>
+                  </div>
+                  {!storageStats.isPersistent && (
+                    <button
+                      type="button"
+                      onClick={handleRequestPersistence}
+                      className="text-[10px] text-indigo-400 hover:text-indigo-300 underline"
+                    >
+                      Request Persistent Storage
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {clearedImagesNotice ? (
+                <div className="p-2.5 bg-emerald-950/60 border border-emerald-600/50 rounded-xl text-emerald-300 text-xs flex items-center justify-center gap-2 font-medium">
+                  <Check className="w-4 h-4" />
+                  Generated catalogue images cleared!
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleClearGeneratedImages}
+                  disabled={clearingImages}
+                  className="w-full min-h-[38px] rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs font-medium flex items-center justify-center gap-1.5 transition-all"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-neutral-400" />
+                  <span>{clearingImages ? 'Clearing...' : 'Clear Generated Images'}</span>
+                </button>
+              )}
             </div>
 
             {/* Clear Data with Double Confirmation */}

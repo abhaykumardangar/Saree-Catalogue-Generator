@@ -31,6 +31,7 @@ import {
   getLocalCachedCatalogues,
   saveLocalCachedCatalogues,
   deleteLocalCachedCatalogue,
+  cleanupStaleCachedCatalogues,
   CachedCatalogueRecord
 } from '../storage/catalogueCache';
 import {
@@ -150,6 +151,13 @@ export const CataloguesTab: React.FC = () => {
       setCatalogues(merged);
       setStockRows(rows);
       setSharedImages(imgs);
+
+      // Retention rule: cleanup catalogues older than 14 days NOT in current active sheet
+      // CRITICAL: Never deletes the cache of the CURRENT active sheet automatically
+      const currentSerials = new Set(
+        rows.map((r) => r.serial?.trim()).filter(Boolean) as string[]
+      );
+      cleanupStaleCachedCatalogues(currentSerials, 14);
     } catch (err) {
       console.error('Failed to load catalogue data:', err);
       setErrorNotice('Failed to load catalogue records.');

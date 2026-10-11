@@ -85,6 +85,64 @@ export async function deleteLocalCachedCatalogue(serial: string): Promise<void> 
 }
 
 /**
+ * Deletes all cached catalogue blobs belonging to a specific user.
+ * Triggered when a user's stock sheet is replaced.
+ */
+export async function deleteUserCachedCatalogues(ownerId: string): Promise<void> {
+  if (!ownerId) return;
+  try {
+    const db = await getCacheDB();
+    const all = await db.getAll('catalogues');
+    const tx = db.transaction('catalogues', 'readwrite');
+    for (const item of all) {
+      if (!item.ownerId || item.ownerId === ownerId) {
+        await tx.store.delete(item.serial);
+      }
+    }
+    await tx.done;
+  } catch (err) {
+    console.warn('Failed to delete user cached catalogues from IndexedDB:', err);
+  }
+}
+
+/**
+ * Retention rule: Removes cached catalogues older than maxAgeDays (default 14 days)
+ * that are NOT part of the current active sheet.
+ * CRITICAL: Never deletes the cache of the CURRENT active sheet automatically.
+ */
+export async function cleanupStaleCachedCatalogues(
+  currentSheetSerials: Set<string>,
+  maxAgeDays = 14
+): Promise<number> {
+  try {
+    const db = await getCacheDB();
+    const all = await db.getAll('catalogues');
+    const now = Date.now();
+    const maxAgeMs = maxAgeDays * 24 * 60 * 60 * 1000;
+    let deletedCount = 0;
+
+    const tx = db.transaction('catalogues', 'readwrite');
+    for (const item of all) {
+      // MANDATE: NEVER delete the cache of the CURRENT active sheet automatically
+      if (currentSheetSerials.has(item.serial)) {
+        continue;
+      }
+
+      const itemTime = item.created_at ? new Date(item.created_at).getTime() : 0;
+      if (now - itemTime > maxAgeMs) {
+        await tx.store.delete(item.serial);
+        deletedCount++;
+      }
+    }
+    await tx.done;
+    return deletedCount;
+  } catch (err) {
+    console.warn('Failed to cleanup stale cached catalogues:', err);
+    return 0;
+  }
+}
+
+/**
  * Clears all cached catalogues from IndexedDB.
  */
 export async function clearLocalCachedCatalogues(): Promise<void> {
@@ -94,4 +152,64 @@ export async function clearLocalCachedCatalogues(): Promise<void> {
   } catch (err) {
     console.warn('Failed to clear local catalogue cache:', err);
   }
+}
+
+/**
+ * Approximate local storage used via navigator.storage.estimate()
+ */
+export async function getLocalStorageEstimate(): Promise<{
+  usageBytes: number;
+  quotaBytes: number;
+  formattedUsage: string;
+  formattedQuota: string;
+  percentUsed: number;
+  isPersistent: boolean;
+}> {
+  let usageBytes = 0;
+  let quotaBytes = 0;
+  let isPersistent = false;
+
+  if (typeof navigator !== 'undefined' && navigator.storage) {
+    if (navigator.storage.estimate) {
+      try {
+        const estimate = await navigator.storage.estimate();
+        usageBytes = estimate.usage || 0;
+        quotaBytes = estimate.quota || 0;
+      } catch {}
+    }
+    if (navigator.storage.persisted) {
+      try {
+        isPersistent = await navigator.storage.persisted();
+      } catch {}
+    }
+  }
+
+  const formatBytes = (bytes: number) => {
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  };
+
+  return {
+    usageBytes,
+    quotaBytes,
+    formattedUsage: formatBytes(usageBytes),
+    formattedQuota: formatBytes(quotaBytes),
+    percentUsed: quotaBytes > 0 ? Math.round((usageBytes / quotaBytes) * 100) : 0,
+    isPersistent,
+  };
+}
+
+/**
+ * Requests persistent storage from browser where supported (navigator.storage.persist)
+ */
+export async function requestPersistentStorage(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.persist) {
+    try {
+      return await navigator.storage.persist();
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }

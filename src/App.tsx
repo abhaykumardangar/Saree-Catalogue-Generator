@@ -9,6 +9,7 @@ import { LibraryTab } from './components/LibraryTab';
 import { StockSheetTab } from './components/StockSheetTab';
 import { CataloguesTab } from './components/CataloguesTab';
 import { Loader2, Database, AlertCircle, RefreshCw, Copy, Check } from 'lucide-react';
+import { requestPersistentStorage } from './storage/catalogueCache';
 
 export const DEFAULT_AUTH_EMAIL = 'admin@saree.com';
 export const DEFAULT_AUTH_PASSWORD = 'password123';
@@ -58,6 +59,7 @@ export function App() {
   };
 
   useEffect(() => {
+    requestPersistentStorage();
     const handleHashChange = () => {
       const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase() as TabType;
       if (VALID_TABS.includes(hash)) {

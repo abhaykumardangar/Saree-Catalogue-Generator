@@ -323,21 +323,27 @@ export async function renderCatalogueCardToCanvas(
   // 3. Compute layout boxes for matched colours
   const layout = computeCatalogueLayout(matchedColours.length, matchedColours, width, height);
 
-  // 4. Preload all images in parallel (reusing preloadedImage if provided)
-  const loadedImages = await Promise.all(
-    matchedColours.map(async (item) => {
-      try {
-        if (item.preloadedImage && item.preloadedImage.complete && item.preloadedImage.naturalWidth > 0) {
-          return { item, img: item.preloadedImage };
+  // 4. Decode at most 4 source images at a time (controlled memory footprint)
+  const loadedImages: { item: MatchedColourPhoto; img: HTMLImageElement | null }[] = [];
+  const DECODE_CHUNK = 4;
+  for (let i = 0; i < matchedColours.length; i += DECODE_CHUNK) {
+    const chunk = matchedColours.slice(i, i + DECODE_CHUNK);
+    const chunkLoaded = await Promise.all(
+      chunk.map(async (item) => {
+        try {
+          if (item.preloadedImage && item.preloadedImage.complete && item.preloadedImage.naturalWidth > 0) {
+            return { item, img: item.preloadedImage };
+          }
+          const img = await loadHtmlImage(item.imageBlob || item.imageUrl);
+          return { item, img };
+        } catch (err) {
+          console.warn(`Failed to preload image for colour ${item.colour}:`, err);
+          return { item, img: null };
         }
-        const img = await loadHtmlImage(item.imageBlob || item.imageUrl);
-        return { item, img };
-      } catch (err) {
-        console.warn(`Failed to preload image for colour ${item.colour}:`, err);
-        return { item, img: null };
-      }
-    })
-  );
+      })
+    );
+    loadedImages.push(...chunkLoaded);
+  }
 
   // 5. Draw each image cell with containment and colour label
   for (let i = 0; i < layout.boxes.length; i++) {
@@ -394,6 +400,15 @@ export async function renderCatalogueCardToCanvas(
       // Text inside pill
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(colourText, box.x + box.width / 2, pillY + pillH / 2);
+    }
+  }
+
+  // Explicitly release decoded temporary images not kept in shared preloader cache
+  for (const { img } of loadedImages) {
+    if (img && !matchedColours.some((m) => m.preloadedImage === img)) {
+      try {
+        img.src = '';
+      } catch {}
     }
   }
 }
