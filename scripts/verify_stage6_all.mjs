@@ -161,9 +161,9 @@ async function runStage6Suite() {
   assert(appContent.includes('import.meta.env.DEV'), 'App.tsx restricts dev auto-login to import.meta.env.DEV');
   assert(appContent.includes('setShowManualLogin(true)'), 'App.tsx defaults to manual login in production');
 
-  // Check geminiOcr production guard
+  // Check geminiOcr security: zero direct API calls or client keys in frontend code
   const geminiOcrContent = fs.readFileSync(path.join(rootDir, 'src', 'services', 'geminiOcr.ts'), 'utf8');
-  assert(geminiOcrContent.includes('import.meta.env.PROD'), 'geminiOcr.ts restricts client-side Gemini fallback away from production');
+  assert(!geminiOcrContent.includes('VITE_GEMINI_API_KEY') && !geminiOcrContent.includes('generativelanguage.googleapis.com'), 'geminiOcr.ts delegates exclusively to Edge Function with zero client API keys');
 
   // ----------------------------------------------------
   // TEST SECTION 4: Supabase Data Privacy & Two-Account Isolation

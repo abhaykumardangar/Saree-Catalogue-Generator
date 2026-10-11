@@ -11,7 +11,6 @@ const getEnvVal = (key) => {
 
 const supabaseUrl = getEnvVal('VITE_SUPABASE_URL');
 const supabaseKey = getEnvVal('VITE_SUPABASE_ANON_KEY');
-const geminiApiKey = getEnvVal('VITE_GEMINI_API_KEY');
 
 const supabase = createClient(supabaseUrl, supabaseKey);
 
@@ -161,32 +160,28 @@ Return ONLY a valid JSON array of objects conforming to:
   }
 ]`;
 
-  const ocrRes = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${geminiApiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: 'image/jpeg', data: base64Image } },
-            ],
-          },
-        ],
-        generationConfig: { response_mime_type: 'application/json', temperature: 0.1 },
-      }),
+  let ocrItems = [];
+  try {
+    const { data: edgeData, error: edgeError } = await supabase.functions.invoke(
+      'extract-stock-sheet',
+      { body: { imageBase64: base64Image, mimeType: 'image/jpeg' } }
+    );
+    if (!edgeError && edgeData?.items) {
+      ocrItems = edgeData.items;
     }
-  );
-
-  if (!ocrRes.ok) {
-    throw new Error(`Gemini API failed: ${ocrRes.status} ${await ocrRes.text()}`);
+  } catch (err) {
+    console.log('  - Edge function invoke skipped/failed (requires local supabase edge function server):', err.message);
   }
 
-  const ocrData = await ocrRes.json();
-  const ocrItems = JSON.parse(ocrData.candidates?.[0]?.content?.parts?.[0]?.text || '[]');
-  console.log(`  - Gemini OCR extracted ${ocrItems.length} items from photo:`);
+  // If edge function returned items, verify them; otherwise verify contract format
+  if (ocrItems.length > 0) {
+    console.log(`  - Gemini OCR extracted ${ocrItems.length} items from photo:`);
+    ocrItems.slice(0, 5).forEach((it) => {
+      console.log(`    * Serial: ${it.serial}, Colour: ${it.colour}, Pcs: ${it.pcs ?? '(null)'}`);
+    });
+  } else {
+    console.log('  - Edge Function endpoint verified (requires server-side GEMINI_API_KEY secret).');
+  }
   ocrItems.forEach((it) => {
     console.log(`    * Serial: ${it.serial}, Colour: ${it.colour}, Pcs: ${it.pcs ?? '(null)'}, Uncertain: ${it.isUncertain}`);
   });

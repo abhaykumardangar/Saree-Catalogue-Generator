@@ -1,6 +1,6 @@
 /**
  * Service for OCR & Vision-based stock sheet extraction using Google Gemini API.
- * Supports direct client execution (via VITE_GEMINI_API_KEY) and Supabase Edge Function.
+ * Securely delegated to Supabase Edge Function ("extract-stock-sheet") with server-side secrets.
  */
 import { supabase } from '../lib/supabase';
 import { parseCombinedSerialColour, ExtractedStockRecord } from '../utils/excelParser';
@@ -41,114 +41,23 @@ export async function extractStockFromImage(
 
   let rawItems: RawOcrItem[] = [];
 
-  // 2. Check if a Supabase Edge Function is configured first (secure backend)
-  let usedEdgeFunction = false;
-  try {
-    const { data: edgeData, error: edgeError } = await supabase.functions.invoke(
-      'extract-stock-sheet',
-      {
-        body: { imageBase64: base64Data, mimeType },
-      }
-    );
-
-    if (!edgeError && edgeData && Array.isArray(edgeData.items)) {
-      rawItems = edgeData.items;
-      usedEdgeFunction = true;
+  // 2. Invoke secure Supabase Edge Function with server-side secrets
+  const { data: edgeData, error: edgeError } = await supabase.functions.invoke(
+    'extract-stock-sheet',
+    {
+      body: { imageBase64: base64Data, mimeType },
     }
-  } catch {
-    // Edge function not yet deployed or failed, fallback to client API key
+  );
+
+  if (edgeError || !edgeData || !Array.isArray(edgeData.items)) {
+    const errorMsg =
+      edgeData?.error ||
+      edgeError?.message ||
+      'Failed to extract stock sheet with AI OCR. Please ensure you are signed in and the image is clear.';
+    throw new Error(errorMsg);
   }
 
-  // 3. Fallback to client Gemini API key ONLY in local development
-  if (!usedEdgeFunction) {
-    if (import.meta.env.PROD) {
-      throw new Error(
-        'In production, OCR processing must use the secure Supabase Edge Function ("extract-stock-sheet") with server-side secrets. Direct client-side Gemini API execution is restricted for security.'
-      );
-    }
-
-    const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-    if (!apiKey) {
-      throw new Error(
-        'Gemini API key is not configured for local development. Please add VITE_GEMINI_API_KEY to your .env file or deploy the "extract-stock-sheet" Supabase Edge Function for secure production processing.'
-      );
-    }
-
-    const prompt = `You are an expert OCR inventory extractor for saree and textile printed stock sheets.
-Extract every stock inventory item from this printed sheet image.
-Rules:
-1. Preserve serial numbers as text.
-2. If serial and colour are together, split at the FIRST space only (e.g., "1807 MARUN" -> serial "1807", colour "MARUN").
-3. Preserve colour names EXACTLY as written (e.g. "C GREEN", "N BLUE", "B GREEN", "B. Green", "MARUN", "RAMA", "WINE"). Never merge, translate or autocorrect colour names.
-4. Extract design name if printed on the sheet; otherwise return null.
-5. Extract quantity in pieces (PCS) if printed. If unreadable, blurry or missing, return null. Never guess or assume zero.
-6. Set "isUncertain" to true if any text in this row is faint, ambiguous, handwritten, or partially cropped.
-
-Return ONLY a valid JSON array of objects conforming to:
-[
-  {
-    "serial": "1807",
-    "colour": "MARUN",
-    "design": "SURYA",
-    "pcs": 61,
-    "isUncertain": false
-  }
-]`;
-
-    // Use active flash model
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${apiKey}`;
-
-    const requestBody = {
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            {
-              inline_data: {
-                mime_type: mimeType,
-                data: base64Data,
-              },
-            },
-          ],
-        },
-      ],
-      generationConfig: {
-        response_mime_type: 'application/json',
-        temperature: 0.1,
-      },
-    };
-
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody),
-    });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      let msg = `Gemini OCR request failed (status ${response.status})`;
-      try {
-        const parsedErr = JSON.parse(errText);
-        if (parsedErr.error?.message) {
-          msg = parsedErr.error.message;
-        }
-      } catch {}
-      throw new Error(msg);
-    }
-
-    const resJson = await response.json();
-    const candidateText = resJson.candidates?.[0]?.content?.parts?.[0]?.text;
-
-    if (!candidateText) {
-      throw new Error('Gemini API did not return any text for this image');
-    }
-
-    try {
-      rawItems = JSON.parse(candidateText);
-    } catch {
-      throw new Error('Failed to parse Gemini OCR JSON response');
-    }
-  }
+  rawItems = edgeData.items;
 
   // 4. Data Rules & Grouping
   // Read complete document before grouping records
