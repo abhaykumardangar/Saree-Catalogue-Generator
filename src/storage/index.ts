@@ -241,9 +241,24 @@ export async function addImage(
     throw new Error('You must be logged in to upload images.');
   }
   const userId = authData.user.id;
-  const fileId = crypto.randomUUID ? crypto.randomUUID() : `img_${Date.now()}`;
+  const cleanSerial = data.serial.trim();
+  const cleanColour = data.colour.trim();
 
-  // Global shared storage paths accessible to all authenticated users
+  // Check if serial + colour already exists in shared library from another user
+  const { data: existingRows } = await supabase
+    .from('images')
+    .select('id, owner_id, serial, colour')
+    .ilike('serial', cleanSerial)
+    .ilike('colour', cleanColour);
+
+  const existingOther = existingRows?.find((r) => r.owner_id && r.owner_id !== userId);
+  if (existingOther) {
+    throw new Error(
+      `Photo for serial "${cleanSerial}" and colour "${cleanColour}" is already in the shared library. You can use the existing photo.`
+    );
+  }
+
+  const fileId = crypto.randomUUID ? crypto.randomUUID() : `img_${Date.now()}`;
   const imagePath = `shared/images/${fileId}.jpg`;
   const thumbPath = `shared/thumbs/${fileId}.jpg`;
 

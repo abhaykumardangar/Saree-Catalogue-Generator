@@ -104,9 +104,29 @@ export const AddMissingPhotoModal: React.FC<AddMissingPhotoModalProps> = ({
 
         {/* Error banner */}
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-            <span>{errorMsg}</span>
+          <div className={`p-3 rounded-xl text-xs flex flex-col gap-2 ${
+            errorMsg.includes('already in the shared library')
+              ? 'bg-blue-500/10 border border-blue-500/30 text-blue-300'
+              : 'bg-rose-500/10 border border-rose-500/30 text-rose-400'
+          }`}>
+            <div className="flex items-center gap-2">
+              <AlertTriangle className={`w-4 h-4 flex-shrink-0 ${
+                errorMsg.includes('already in the shared library') ? 'text-blue-400' : 'text-rose-400'
+              }`} />
+              <span>{errorMsg}</span>
+            </div>
+            {errorMsg.includes('already in the shared library') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSuccess();
+                  onClose();
+                }}
+                className="self-end px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-[11px] transition-colors"
+              >
+                Use Existing Photo
+              </button>
+            )}
           </div>
         )}
 

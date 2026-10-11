@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { supabase } from '../lib/supabase';
 import { StoredImage, addImage, updateImage } from '../storage';
 import { parseFilename, resizeImageBlob, normalizeKey } from '../utils/imageUtils';
 import { Loader2, Trash2, AlertTriangle, CheckCircle2, X } from 'lucide-react';
@@ -14,6 +15,7 @@ interface BatchItem {
   thumbUrl: string | null;
   isDuplicateOfExisting: boolean;
   duplicateExistingId?: string;
+  isOwnedByOtherUser?: boolean;
   isDuplicateInBatch: boolean;
   duplicateAction: 'replace' | 'skip';
 }
@@ -31,6 +33,7 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
   onComplete,
   onCancel,
 }) => {
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [items, setItems] = useState<BatchItem[]>([]);
   const [processing, setProcessing] = useState(true);
   const [processProgress, setProcessProgress] = useState({ current: 0, total: files.length });
@@ -39,6 +42,14 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
   const [showConfirmCancel, setShowConfirmCancel] = useState(false);
 
   const thumbUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data }) => {
+      if (data?.user?.id) {
+        setCurrentUserId(data.user.id);
+      }
+    });
+  }, []);
 
   // Sequential processing of chosen photos to prevent mobile memory spikes
   useEffect(() => {
@@ -84,7 +95,7 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
       if (!isMounted) return;
 
       // Check duplicates
-      const updated = checkDuplicates(processed, existingImages);
+      const updated = checkDuplicates(processed, existingImages, currentUserId);
       setItems(updated);
       setProcessing(false);
     }
@@ -96,9 +107,9 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
       // Revoke any created object URLs
       thumbUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [files]);
+  }, [files, currentUserId]);
 
-  function checkDuplicates(batch: BatchItem[], existing: StoredImage[]): BatchItem[] {
+  function checkDuplicates(batch: BatchItem[], existing: StoredImage[], userId: string | null): BatchItem[] {
     const seenInBatch = new Map<string, number>();
 
     return batch.map((item, index) => {
@@ -121,11 +132,20 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
       const alreadyInBatch = seenInBatch.has(key);
       seenInBatch.set(key, index);
 
+      const isOwnedByOther = Boolean(
+        matchedExisting &&
+        userId &&
+        matchedExisting.ownerId &&
+        matchedExisting.ownerId !== userId
+      );
+
       return {
         ...item,
         isDuplicateOfExisting: Boolean(matchedExisting),
         duplicateExistingId: matchedExisting?.id,
+        isOwnedByOtherUser: isOwnedByOther,
         isDuplicateInBatch: alreadyInBatch,
+        duplicateAction: isOwnedByOther ? 'skip' : (item.duplicateAction || 'replace'),
       };
     });
   }
@@ -133,7 +153,7 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
   const handleFieldChange = (id: string, field: 'serial' | 'colour' | 'designName', value: string) => {
     setItems((prev) => {
       const updated = prev.map((item) => (item.id === id ? { ...item, [field]: value } : item));
-      return checkDuplicates(updated, existingImages);
+      return checkDuplicates(updated, existingImages, currentUserId);
     });
   };
 
@@ -146,13 +166,14 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
   const handleRemoveItem = (id: string) => {
     setItems((prev) => {
       const filtered = prev.filter((item) => item.id !== id);
-      return checkDuplicates(filtered, existingImages);
+      return checkDuplicates(filtered, existingImages, currentUserId);
     });
   };
 
   // Check if save is valid
   const nonSkippedItems = items.filter(
-    (item) => !(item.isDuplicateOfExisting && item.duplicateAction === 'skip') &&
+    (item) => !item.isOwnedByOtherUser &&
+              !(item.isDuplicateOfExisting && item.duplicateAction === 'skip') &&
               !(item.isDuplicateInBatch && item.duplicateAction === 'skip')
   );
 
@@ -183,6 +204,11 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
     try {
       for (const item of nonSkippedItems) {
         if (!item.fullBlob) continue;
+
+        if (item.isOwnedByOtherUser) {
+          // Already in the shared library from another user: do not upload or overwrite, use existing photo
+          continue;
+        }
 
         if (item.isDuplicateOfExisting && item.duplicateExistingId) {
           // User chose to replace existing image in library
@@ -371,12 +397,26 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
                     </div>
 
                     {/* Duplicate warning & toggle */}
-                    {(item.isDuplicateOfExisting || item.isDuplicateInBatch) && (
+                    {item.isOwnedByOtherUser ? (
+                      <div className="p-2.5 rounded-xl bg-blue-950/40 border border-blue-600/30 text-[11px] text-blue-300 flex flex-col gap-1.5 mt-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-blue-200">
+                            Already in the shared library
+                          </span>
+                          <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-blue-600/30 text-blue-200 border border-blue-500/30">
+                            Using Existing Photo
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-neutral-300">
+                          This saree photo is already in the shared library from another user. The existing photo will be used automatically in your catalogues.
+                        </p>
+                      </div>
+                    ) : (item.isDuplicateOfExisting || item.isDuplicateInBatch) ? (
                       <div className="p-2.5 rounded-xl bg-amber-950/40 border border-amber-600/30 text-[11px] text-amber-300 flex flex-col gap-1.5 mt-2">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-amber-200">
                             {item.isDuplicateOfExisting
-                              ? 'Already exists in Shared Library'
+                              ? 'Already exists in your uploads'
                               : 'Duplicate photo in this batch'}
                           </span>
                           <div className="flex gap-1">
@@ -406,11 +446,11 @@ export const PhotoUploadReview: React.FC<PhotoUploadReviewProps> = ({
                         </div>
                         <p className="text-[10px] text-neutral-400">
                           {item.duplicateAction === 'replace'
-                            ? 'Replace will update the shared photo for all users.'
-                            : 'Skip will keep the existing shared photo and cancel this upload.'}
+                            ? 'Replace will update your photo in the shared library.'
+                            : 'Skip will keep your existing photo and cancel this upload.'}
                         </p>
                       </div>
-                    )}
+                    ) : null}
 
                     <div className="flex items-center justify-between pt-1">
                       <span className="text-[10px] text-neutral-500 truncate max-w-[170px]" title={item.file.name}>
