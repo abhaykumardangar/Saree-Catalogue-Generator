@@ -3,9 +3,14 @@ const require = createRequire(import.meta.url);
 const XLSX = require('xlsx');
 import { createClient } from '@supabase/supabase-js';
 
-const SUPABASE_URL = 'https://mctqcsakpvyssjsykhdo.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_Snqr9-OpjCyMEWLUFTVFHw_QoEEc8Pp';
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL || '';
+const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || '';
 const WORKBOOK_PATH = '/Users/abhaydangar/Downloads/STAGE WISE SUMMARY 09-10-26.xlsx';
+
+if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+  console.error('Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY');
+  process.exit(1);
+}
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 

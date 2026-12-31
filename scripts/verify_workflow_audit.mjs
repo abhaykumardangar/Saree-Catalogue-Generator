@@ -8,11 +8,11 @@ const getEnvVal = (key) => {
   return match ? match[1].trim() : '';
 };
 
-const SUPABASE_URL = getEnvVal('VITE_SUPABASE_URL') || 'https://lcszfkjckomwfgvuvtga.supabase.co';
+const SUPABASE_URL = getEnvVal('VITE_SUPABASE_URL');
 const SUPABASE_ANON_KEY = getEnvVal('VITE_SUPABASE_ANON_KEY');
 
-if (!SUPABASE_ANON_KEY) {
-  console.error('Missing VITE_SUPABASE_ANON_KEY');
+if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+  console.error('Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY');
   process.exit(1);
 }
 
